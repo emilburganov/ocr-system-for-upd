@@ -11,8 +11,6 @@ export const jobSchema = z.object({
     number: z.number(),
     status: z.enum(["pending", "processing", "ready", "error"]),
     line_count: z.number().optional(),
-    missing_numbers: z.array(z.number()).optional(),
-    sequence_matches: z.boolean().optional(),
   })),
   result_available: z.boolean(),
   report_available: z.boolean(),

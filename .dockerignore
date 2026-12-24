@@ -10,5 +10,4 @@ control-reference.local.json
 **/node_modules
 frontend/dist
 output
-tests
 **/*.[pP][dD][fF]

@@ -7,10 +7,8 @@ from pathlib import Path
 
 import simplejson as json
 
-from .control_reference import reference_for_pdf
 from .document import (
     assemble_document,
-    check_page_numbers,
     normalize_page,
     page_schema,
     verify,
@@ -43,7 +41,7 @@ def summarize_usage(pages):
     }
 
 
-def _read_pages(pdf, schema, reader, report, on_page, *, reference):
+def _read_pages(pdf, schema, reader, report, on_page):
     extracted_pages = {}
     with tempfile.TemporaryDirectory(prefix="upd-prototype-") as directory:
         work_directory = Path(directory)
@@ -52,7 +50,7 @@ def _read_pages(pdf, schema, reader, report, on_page, *, reference):
             report["pages"].append(page_report)
             try:
                 if on_page:
-                    on_page(page, None, None)
+                    on_page(page, None)
                 extraction_schema = page_schema(
                     schema, page, report["document_page_count"]
                 )
@@ -81,12 +79,7 @@ def _read_pages(pdf, schema, reader, report, on_page, *, reference):
                 extracted_pages[page] = data
                 page_report.update(status="processed", line_count=len(data["lines"]))
                 if on_page:
-                    check = check_page_numbers(
-                        page,
-                        data["lines"],
-                        reference=reference,
-                    )
-                    on_page(page, data, check)
+                    on_page(page, data)
             except RUN_ERRORS:
                 page_report["status"] = "error"
                 raise
@@ -124,11 +117,9 @@ def run(
             on_plan(selected_pages, page_count)
         responses_dir = output / "responses"
         reader = create_reader(responses_dir)
-        reference = reference_for_pdf(pdf)
-        report["control_document"] = reference is not None
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
         responses_dir.mkdir()
-        extracted = _read_pages(pdf, schema, reader, report, on_page, reference=reference)
+        extracted = _read_pages(pdf, schema, reader, report, on_page)
         result = assemble_document(extracted, schema)
         report.update(
             status="complete_result" if coverage == "complete" else "partial_result",
@@ -138,7 +129,6 @@ def run(
             **verify(
                 result,
                 extracted,
-                reference=reference,
                 page_count=page_count,
             ),
         )

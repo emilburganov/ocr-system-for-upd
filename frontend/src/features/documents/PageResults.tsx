@@ -59,9 +59,7 @@ export function PageResults({ job }: { job?: Job }) {
             </button>
             {pageNumber === page.number && (
               <div>
-                {page.missing_numbers?.length ?
-                  <p className="page-warning">Пропущенные позиции: {page.missing_numbers.join(", ")}</p> :
-                  page.sequence_matches === false && <p className="page-warning">Проверьте порядок номеров позиций.</p>}
+
                 {details.data && <PageDetails result={details.data} />}
                 {details.isPending && <p className="page-details text-sm">Загружаем результат…</p>}
                 {details.isError && <p className="page-details text-sm text-destructive">{details.error.message}</p>}

@@ -5,7 +5,6 @@ from decimal import Decimal
 
 from jsonschema import Draft7Validator, FormatChecker, ValidationError
 
-from .control_reference import ControlReference
 from .errors import PrototypeError
 
 TOTAL_COLUMNS = {
@@ -220,50 +219,10 @@ def check_line(line, page):
     ]
 
 
-def check_page_numbers(page, lines, *, reference: ControlReference | None):
-    actual = [line["line_number"] for line in lines]
-    check = {
-        "page": page,
-        "actual_line_numbers": actual,
-        "actual_line_count": len(actual),
-    }
-    expected = reference.line_numbers.get(page) if reference else None
-    if expected is None:
-        return {
-            **check,
-            "status": "not_checked",
-            "reason": "no_reference_for_page"
-            if reference
-            else "no_reference_for_document",
-        }
-    return {
-        **check,
-        "expected_line_numbers": expected,
-        "expected_line_count": len(expected),
-        "missing_line_numbers": [number for number in expected if number not in actual],
-        "status": "match" if actual == expected else "difference",
-    }
-
-
-def verify(result, pages, *, reference: ControlReference | None, page_count):
+def verify(result, pages, *, page_count):
     invoice = result["invoice"]
-    field_checks = [
-        {
-            "field": f"invoice.{field}",
-            "expected": expected,
-            "actual": invoice[field],
-            "status": "match" if invoice[field] == expected else "difference",
-        }
-        for field, expected in (reference.fields.items() if reference else ())
-        if (field not in FINAL_FIELDS and invoice[field] is not None)
-        or (page_count if field in FINAL_FIELDS else 1) in pages
-    ]
-    page_checks = []
     arithmetic = []
     for page, data in pages.items():
-        page_checks.append(
-            check_page_numbers(page, data["lines"], reference=reference)
-        )
         for line in data["lines"]:
             arithmetic.extend(check_line(line, page))
     net, vat = invoice["total_amount_without_vat"], invoice["total_vat_amount"]
@@ -310,7 +269,5 @@ def verify(result, pages, *, reference: ControlReference | None, page_count):
                 }
             )
     return {
-        "control_field_checks": field_checks,
-        "line_number_checks": page_checks,
         "arithmetic_checks": arithmetic,
     }

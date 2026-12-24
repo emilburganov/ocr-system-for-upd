@@ -186,7 +186,7 @@ class JobStore:
             )
             self._write(job)
 
-    def _record_page(self, job_id, number, data, check):
+    def _record_page(self, job_id, number, data):
         with self.lock:
             job = self._read(job_id)
             page = next(item for item in job["pages"] if item["number"] == number)
@@ -199,11 +199,6 @@ class JobStore:
             path = self.root / job_id / _page_result_name(number)
             write_json(path, data)
             page.update(status="ready", line_count=len(data["lines"]))
-            if check["status"] != "not_checked":
-                page.update(
-                    missing_numbers=check["missing_line_numbers"],
-                    sequence_matches=check["status"] == "match",
-                )
             job["current_page"] = None
             self._write(job)
 
