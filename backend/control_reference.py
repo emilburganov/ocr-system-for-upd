@@ -10,8 +10,9 @@ from pathlib import Path
 
 from .errors import PrototypeError
 
-
-DEFAULT_REFERENCE = Path(__file__).resolve().parent.parent / "control-reference.local.json"
+DEFAULT_REFERENCE = (
+    Path(__file__).resolve().parent.parent / "control-reference.local.json"
+)
 TEXT_FIELDS = {"number", "invoice_date"}
 AMOUNT_FIELDS = {"total_amount_without_vat", "total_vat_amount", "total_amount"}
 
@@ -44,9 +45,13 @@ def _parse_reference(data):
     return checksum.lower(), ControlReference(fields=fields, line_numbers=line_numbers)
 
 
-def reference_for_pdf(pdf: Path, reference_path: Path | None = None) -> ControlReference | None:
+def reference_for_pdf(
+    pdf: Path, reference_path: Path | None = None
+) -> ControlReference | None:
     configured_path = os.environ.get("UPD_CONTROL_REFERENCE")
-    path = reference_path or (Path(configured_path) if configured_path else DEFAULT_REFERENCE)
+    path = reference_path or (
+        Path(configured_path) if configured_path else DEFAULT_REFERENCE
+    )
     if not path.is_file() and reference_path is None and not configured_path:
         return None
 
