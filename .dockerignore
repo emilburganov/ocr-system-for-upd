@@ -1,6 +1,7 @@
 .git
 .env
 .env.*
+control-reference.local.json
 **/.env
 **/.env.*
 .venv

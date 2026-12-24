@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from jsonschema import Draft7Validator, FormatChecker, ValidationError
 
-from .control_reference import CONTROL_FIELDS, CONTROL_LINE_NUMBERS
+from .control_reference import ControlReference
 from .errors import PrototypeError
 
 TOTAL_COLUMNS = {
@@ -147,20 +147,20 @@ def check_line(line, page):
     ]
 
 
-def check_page_numbers(page, lines, *, control_document):
+def check_page_numbers(page, lines, *, reference: ControlReference | None):
     actual = [line["line_number"] for line in lines]
     check = {
         "page": page,
         "actual_line_numbers": actual,
         "actual_line_count": len(actual),
     }
-    expected = CONTROL_LINE_NUMBERS.get(page) if control_document else None
+    expected = reference.line_numbers.get(page) if reference else None
     if expected is None:
         return {
             **check,
             "status": "not_checked",
             "reason": "no_reference_for_page"
-            if control_document
+            if reference
             else "no_reference_for_document",
         }
     return {
@@ -172,7 +172,7 @@ def check_page_numbers(page, lines, *, control_document):
     }
 
 
-def verify(result, pages, *, control_document, page_count):
+def verify(result, pages, *, reference: ControlReference | None, page_count):
     invoice = result["invoice"]
     field_checks = [
         {
@@ -181,7 +181,7 @@ def verify(result, pages, *, control_document, page_count):
             "actual": invoice[field],
             "status": "match" if invoice[field] == expected else "difference",
         }
-        for field, expected in (CONTROL_FIELDS.items() if control_document else ())
+        for field, expected in (reference.fields.items() if reference else ())
         if (field not in FINAL_FIELDS and invoice[field] is not None)
         or (page_count if field in FINAL_FIELDS else 1) in pages
     ]
@@ -189,7 +189,7 @@ def verify(result, pages, *, control_document, page_count):
     arithmetic = []
     for page, data in pages.items():
         page_checks.append(
-            check_page_numbers(page, data["lines"], control_document=control_document)
+            check_page_numbers(page, data["lines"], reference=reference)
         )
         for line in data["lines"]:
             arithmetic.extend(check_line(line, page))

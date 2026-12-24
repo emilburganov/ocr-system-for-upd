@@ -10,6 +10,7 @@ import simplejson as json
 
 from backend import openai_api, pipeline
 from backend.config import OpenAISettings
+from backend.control_reference import ControlReference
 from backend.recognition import create_document_runner
 
 
@@ -66,7 +67,14 @@ class PipelineTest(unittest.TestCase):
         image = b"mock page image"
         count = patch.object(pipeline, "pdf_page_count", return_value=63)
         renderer = patch.object(pipeline, "render_page", return_value=image)
-        reference = patch.object(pipeline, "is_control_document", return_value=True)
+        reference = patch.object(pipeline, "reference_for_pdf", return_value=ControlReference(
+            fields={
+                "number": "DEMO-42", "invoice_date": "2024-01-15",
+                "total_amount_without_vat": Decimal("100.00"),
+                "total_vat_amount": Decimal("20.00"), "total_amount": Decimal("120.00"),
+            },
+            line_numbers={1: list(range(1, 13)), 2: list(range(13, 31)), 63: [1001]},
+        ))
         tail_renderer = patch("backend.recovery.render_first_page_table_tail", return_value=b"crop")
         count.start()
         reference.start()
@@ -164,7 +172,7 @@ class PipelineTest(unittest.TestCase):
                              for number in range(1, 14)]}
         tail = {"lines": [{"line_number": 14, "description": "Видимая строка"},
                           {"line_number": 15, "description": "Видимая строка"}]}
-        with patch.object(pipeline, "is_control_document", return_value=False):
+        with patch.object(pipeline, "reference_for_pdf", return_value=None):
             report, send = self.run_pipeline(*map(APIResponse,
                 (primary, tail, {"lines": []}, {"lines": []})))
         self.assertEqual(report["status"], "partial_result")
@@ -214,7 +222,7 @@ class PipelineTest(unittest.TestCase):
 
     def test_intermediate_pages_never_request_the_first_or_last(self):
         with patch.object(pipeline, "pdf_page_count", return_value=4), patch.object(
-            pipeline, "is_control_document", return_value=False
+            pipeline, "reference_for_pdf", return_value=None
         ):
             report, send = self.run_pipeline(
                 APIResponse({"invoice": {"number": "УТД-7"}, "lines": [{"line_number": 7}]}),
@@ -242,7 +250,7 @@ class PipelineTest(unittest.TestCase):
     def test_single_page_can_contain_both_header_and_totals(self):
         data = {"invoice": {"number": "УПД-42", "total_amount": 120}, "lines": []}
         with patch.object(pipeline, "pdf_page_count", return_value=1), patch.object(
-            pipeline, "is_control_document", return_value=False
+            pipeline, "reference_for_pdf", return_value=None
         ):
             report, send = self.run_pipeline(APIResponse(data), selection="last")
         self.assertEqual(report["status"], "complete_result")

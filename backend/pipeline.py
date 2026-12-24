@@ -7,7 +7,7 @@ from pathlib import Path
 
 import simplejson as json
 
-from .control_reference import is_control_document
+from .control_reference import reference_for_pdf
 from .document import (
     assemble_document,
     check_page_numbers,
@@ -43,7 +43,7 @@ def summarize_usage(pages):
     }
 
 
-def _read_pages(pdf, schema, reader, report, on_page):
+def _read_pages(pdf, schema, reader, report, on_page, *, reference):
     extracted_pages = {}
     with tempfile.TemporaryDirectory(prefix="upd-prototype-") as directory:
         work_directory = Path(directory)
@@ -75,7 +75,7 @@ def _read_pages(pdf, schema, reader, report, on_page):
                     check = check_page_numbers(
                         page,
                         data["lines"],
-                        control_document=report["control_document"],
+                        reference=reference,
                     )
                     on_page(page, data, check)
             except RUN_ERRORS:
@@ -115,11 +115,11 @@ def run(
             on_plan(selected_pages, page_count)
         responses_dir = output / "responses"
         reader = create_reader(responses_dir)
-        control_document = is_control_document(pdf)
-        report["control_document"] = control_document
+        reference = reference_for_pdf(pdf)
+        report["control_document"] = reference is not None
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
         responses_dir.mkdir()
-        extracted = _read_pages(pdf, schema, reader, report, on_page)
+        extracted = _read_pages(pdf, schema, reader, report, on_page, reference=reference)
         result = assemble_document(extracted, schema)
         report.update(
             status="complete_result" if coverage == "complete" else "partial_result",
@@ -129,7 +129,7 @@ def run(
             **verify(
                 result,
                 extracted,
-                control_document=control_document,
+                reference=reference,
                 page_count=page_count,
             ),
         )

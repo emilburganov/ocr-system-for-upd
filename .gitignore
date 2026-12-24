@@ -5,6 +5,7 @@ __pycache__/
 .env.*
 !.env.example
 /УПД.pdf
+/control-reference.local.json
 output/
 node_modules/
 frontend/dist/
