@@ -72,3 +72,33 @@ class ResumeTest(unittest.TestCase):
             self.assertEqual([line["line_number"] for line in result["lines"]], [1, 2, 3])
             report = json.loads((job_directory / "report.json").read_bytes())
             self.assertEqual(report["api_usage"]["input_tokens"], 20)
+
+    def test_cancel_during_page_saves_it_and_stops_before_next_page(self):
+        def read_page(_pdf, page, *_args):
+            store.cancel(job_id)
+            return {"lines": [{"line_number": page}]}
+
+        with (
+            TemporaryDirectory() as directory,
+            patch("backend.pipeline.pdf_page_count", return_value=3),
+            patch("backend.pipeline._read_page", side_effect=read_page) as read,
+        ):
+            job_id = "b" * 32
+            pdf = b"%PDF-"
+            with_store = partial(run, create_reader=lambda _records, **_kwargs: None)
+            store = JobStore(directory, with_store)
+            try:
+                store.create(job_id, "test.pdf", len(pdf), "all")
+                store.append(job_id, 0, pdf)
+                store.start(job_id)
+                store.executor.submit(lambda: None).result()
+                job = store.get(job_id)
+                self.assertEqual(job["status"], "cancelled")
+                self.assertEqual(
+                    [page["status"] for page in job["pages"]],
+                    ["ready", "pending", "pending"],
+                )
+                self.assertFalse(job["result_available"])
+                read.assert_called_once()
+            finally:
+                store.close()

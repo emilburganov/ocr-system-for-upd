@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { resumeOptions } from "@/api/jobs"
+import { cancelOptions, resumeOptions } from "@/api/jobs"
 import { FileDropForm } from "./FileDropForm"
 import { PageResults } from "./PageResults"
 import { RunSummary } from "./RunSummary"
@@ -9,7 +9,9 @@ import { useDocumentUpload } from "./useDocumentUpload"
 export function DocumentWorkspace({ initialJob }: { initialJob: string | null }) {
   const { jobId, job, localFile, sentBytes, waitingForConnection, error, start, retry, reset }
     = useDocumentUpload(initialJob)
-  const resume = useMutation(resumeOptions(useQueryClient()))
+  const client = useQueryClient()
+  const resume = useMutation(resumeOptions(client))
+  const cancel = useMutation(cancelOptions(client))
 
   return (
     <>
@@ -42,6 +44,9 @@ export function DocumentWorkspace({ initialJob }: { initialJob: string | null })
                 onResume={() => resume.mutate(jobId)}
                 resuming={resume.isPending}
                 resumeError={resume.variables === jobId ? resume.error?.message : undefined}
+                onCancel={() => cancel.mutate(jobId)}
+                cancelling={cancel.isPending}
+                cancelError={cancel.variables === jobId ? cancel.error?.message : undefined}
                 onReset={reset}
               />
             ) : <FileDropForm onFile={start} />}

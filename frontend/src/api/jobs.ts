@@ -22,7 +22,7 @@ export function jobQuery(id: string) {
     retry: false,
     refetchInterval: (query) => {
       const status = query.state.data?.status
-      return status === "complete" || status === "error" ? false : 1000
+      return status === "complete" || status === "error" || status === "cancelled" ? false : 1000
     },
   })
 }
@@ -79,6 +79,16 @@ export function uploadOptions(client: QueryClient) {
 export function resumeOptions(client: QueryClient) {
   return mutationOptions({
     mutationFn: (id: string) => requestJson(`${jobUrl(id)}/resume`, jobSchema, { method: "POST" }),
+    onSuccess: async (_job, id) => {
+      await client.invalidateQueries({ queryKey: jobQuery(id).queryKey })
+    },
+  })
+}
+
+
+export function cancelOptions(client: QueryClient) {
+  return mutationOptions({
+    mutationFn: (id: string) => requestJson(`${jobUrl(id)}/cancel`, jobSchema, { method: "POST" }),
     onSuccess: async (_job, id) => {
       await client.invalidateQueries({ queryKey: jobQuery(id).queryKey })
     },

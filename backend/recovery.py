@@ -2,9 +2,10 @@
 
 import subprocess
 from collections import Counter
+from decimal import Decimal
 
 from .document import normalize_and_validate, normalize_page, object_schema, page_schema, signer_position_from_text
-from .errors import PrototypeError, TemporaryAPIError
+from .errors import PrototypeError, RecognitionCancelled, TemporaryAPIError
 from .ocr import read_text_hint
 from .pdf import render_first_page_table_tail, render_page, render_table_check
 from .table_grid import read_table_grid
@@ -55,11 +56,23 @@ def _apply_local_rows(lines, rows):
         if not aligned and counts[number] == 1:
             row = by_number.get(number)
         if row is not None and row.quantity is not None and _compatible_code(line, row):
-            line["quantity"] = row.quantity
+            current = line["quantity"]
+            if current is None or _quantity_matches_total(line, current) is not True:
+                line["quantity"] = row.quantity
+            elif _quantity_matches_total(line, row.quantity) is not False:
+                line["quantity"] = row.quantity
 
 
 def _compatible_code(line, row):
     return line["unit_okei_code"] in (None, row.unit_okei_code)
+
+
+def _quantity_matches_total(line, quantity):
+    price, total = line.get("price"), line.get("sum_price")
+    if quantity is None or price is None or total is None or price <= 0:
+        return None
+    quantity, price, total = (Decimal(str(value)) for value in (quantity, price, total))
+    return abs(quantity * price - total) <= Decimal("0.01")
 
 
 def recheck_table_cells(pdf, directory, page, image, schema, data, *, reader, page_count):
@@ -69,7 +82,12 @@ def recheck_table_cells(pdf, directory, page, image, schema, data, *, reader, pa
         code = line["unit_okei_code"]
         if code and code.isascii() and code.isdecimal() and line["quantity"] == int(code):
             suspicious.append(line)
-    check_quantity = len(suspicious) >= 2
+    needs_recheck = [
+        line for line in lines if _quantity_matches_total(line, line["quantity"]) is False
+    ]
+    if len(suspicious) >= 2:
+        needs_recheck.extend(line for line in suspicious if line not in needs_recheck)
+    check_quantity = bool(needs_recheck)
     check_number = (
         page == page_count and page > 1 and len(lines) == 1
         and lines[0]["line_number"] == 1 and bool(lines[0]["description"])
@@ -86,7 +104,7 @@ def recheck_table_cells(pdf, directory, page, image, schema, data, *, reader, pa
     }
     verified = []
     try:
-        crop = render_table_check(pdf, page, directory, image, number_only=check_number)
+        crop = render_table_check(pdf, page, directory, image, number_only=check_number and not check_quantity)
         candidate = reader.read(
             image, page, check_schema, table_start=crop,
             additional_instruction=(
@@ -97,11 +115,13 @@ def recheck_table_cells(pdf, directory, page, image, schema, data, *, reader, pa
                 "Например, 12 сверху и 34 снизу в одной ячейке дают 1234. "
                 "Количество читай только из графы 3 справа от графы 2а с обозначением единицы. "
                 "Код ОКЕИ напечатан в графе 2, слева от графы 2а. "
+                "Целое количество обычно напечатано с окончанием ,000. Проверь по ячейке, "
+                "есть ли после запятой ненулевые цифры, и сохрани читаемую дробь. "
                 "Если границы нужной ячейки или её значение не видны, верни null."
             ),
         )
         verified = normalize_and_validate(candidate, check_schema)["lines"]
-    except TemporaryAPIError:
+    except (RecognitionCancelled, TemporaryAPIError):
         raise
     except (PrototypeError, OSError, subprocess.TimeoutExpired, ValueError):
         pass
@@ -115,9 +135,10 @@ def recheck_table_cells(pdf, directory, page, image, schema, data, *, reader, pa
         quantities = {row["line_number"]: row["quantity"] for row in verified
                       if row["line_number"] is not None and numbers[row["line_number"]] == 1}
         original_numbers = Counter(row["line_number"] for row in lines)
-        for line in suspicious:
+        for line in needs_recheck:
             number = line["line_number"]
-            line["quantity"] = quantities.get(number) if original_numbers[number] == 1 else None
+            quantity = quantities.get(number) if original_numbers[number] == 1 else None
+            line["quantity"] = quantity
 
 
 def recover_first_page_tail(
@@ -140,7 +161,7 @@ def recover_first_page_tail(
             ),
         )
         candidate = normalize_page(candidate, extraction_schema)
-    except TemporaryAPIError:
+    except (RecognitionCancelled, TemporaryAPIError):
         raise
     except (PrototypeError, OSError, subprocess.TimeoutExpired, ValueError):
         return

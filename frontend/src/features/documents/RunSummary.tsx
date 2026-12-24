@@ -8,6 +8,7 @@ const recognitionSteps = {
   processing: "current",
   complete: "done",
   error: "failed",
+  cancelled: "waiting",
 } as const satisfies Record<Job["status"], string>
 
 export function RunSummary({ job }: { job?: Job }) {

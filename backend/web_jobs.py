@@ -10,7 +10,7 @@ from typing import Literal
 
 import simplejson as json
 
-from .errors import PrototypeError
+from .errors import PrototypeError, RecognitionCancelled
 from .page_selection import DEFAULT_SELECTION, selection_tokens
 from .storage import write_json
 
@@ -41,11 +41,13 @@ class JobStore:
         for path in self.root.glob("*/job.json"):
             job = json.loads(path.read_text(encoding="utf-8"))
             if job["status"] in {"queued", "processing"}:
+                cancelled = job.get("cancel_requested", False)
                 job.update(
-                    status="error",
+                    status="cancelled" if cancelled else "error",
                     current_page=None,
                     waiting_for_api=False,
-                    error="Сервер остановился во время распознавания.",
+                    cancel_requested=False,
+                    error=None if cancelled else "Сервер остановился во время распознавания.",
                 )
                 write_json(path, job)
 
@@ -139,18 +141,31 @@ class JobStore:
         with self.lock:
             job = self._read(job_id)
             snapshot = self._snapshot(job)
-            expected_status = "error" if resume else "uploading"
-            if job["status"] != expected_status:
+            expected_statuses = {"error", "cancelled"} if resume else {"uploading"}
+            if job["status"] not in expected_statuses:
                 return snapshot
             if snapshot["received"] != job["size"]:
                 raise JobError("conflict", "Загрузка файла ещё не завершена.")
-            job.update(status="queued", error=None, waiting_for_api=False)
+            job.update(status="queued", error=None, waiting_for_api=False, cancel_requested=False)
             self._write(job)
             self.executor.submit(self._process, job_id)
             return self._snapshot(job)
 
     def resume(self, job_id):
         return self.start(job_id, resume=True)
+
+    def cancel(self, job_id):
+        with self.lock:
+            job = self._read(job_id)
+            if job["status"] in {"queued", "processing"}:
+                job.update(cancel_requested=True, waiting_for_api=False)
+                self._write(job)
+            return self._snapshot(job)
+
+    @staticmethod
+    def _check_cancelled(job):
+        if job.get("cancel_requested"):
+            raise RecognitionCancelled("Распознавание отменено.")
 
     def artifact(self, job_id, filename):
         self._read(job_id)
@@ -186,6 +201,7 @@ class JobStore:
     def _record_plan(self, job_id, pages, page_count):
         with self.lock:
             job = self._read(job_id)
+            self._check_cancelled(job)
             saved = {}
             planned = []
             for number in pages:
@@ -202,6 +218,7 @@ class JobStore:
     def _record_wait(self, job_id, waiting):
         with self.lock:
             job = self._read(job_id)
+            self._check_cancelled(job)
             job["waiting_for_api"] = waiting
             self._write(job)
 
@@ -210,6 +227,7 @@ class JobStore:
             job = self._read(job_id)
             page = next(item for item in job["pages"] if item["number"] == number)
             if data is None:
+                self._check_cancelled(job)
                 job["current_page"] = number
                 page["status"] = "processing"
                 self._write(job)
@@ -220,20 +238,23 @@ class JobStore:
             page.update(status="ready", line_count=len(data["lines"]))
             job["current_page"] = None
             self._write(job)
+            self._check_cancelled(job)
 
     def _finish_job(self, job_id, error):
         directory = self.root / job_id
         with self.lock:
             job = self._read(job_id)
+            cancelled = bool(job.get("cancel_requested")) and bool(error)
             job.update(
-                status="error" if error else "complete",
+                status="cancelled" if cancelled else ("error" if error else "complete"),
+                cancel_requested=False,
                 current_page=None,
                 waiting_for_api=False,
                 result_available=(directory / "result.json").is_file(),
                 report_available=(directory / "report.json").is_file(),
-                error=error["message"] if error else None,
+                error=error["message"] if error and not cancelled else None,
             )
             for page in job["pages"]:
                 if page["status"] == "processing":
-                    page["status"] = "error"
+                    page["status"] = "pending" if cancelled else "error"
             self._write(job)

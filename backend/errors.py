@@ -7,3 +7,7 @@ class PrototypeError(Exception):
 
 class TemporaryAPIError(PrototypeError):
     """A temporary API failure that persisted after retries."""
+
+
+class RecognitionCancelled(PrototypeError):
+    """Recognition was stopped at the user’s request."""

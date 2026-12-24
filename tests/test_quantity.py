@@ -9,7 +9,10 @@ from backend.pipeline import SCHEMA_PATH
 
 class QuantityTest(unittest.TestCase):
     def test_comma_is_decimal_separator(self):
-        for printed, expected in (("7,000", "7"), ("1 234,500", "1234.5"), ("7000", "7000")):
+        for printed, expected in (
+            ("7,000", "7"), ("3 000,000", "3000"), ("1 234,500", "1234.5"),
+            ("7,125", "7.125"), ("7000", "7000"),
+        ):
             with self.subTest(printed=printed):
                 self.assertEqual(parse_quantity(printed), Decimal(expected))
 
