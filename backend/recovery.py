@@ -3,9 +3,71 @@
 import subprocess
 from collections import Counter
 
-from .document import normalize_and_validate, normalize_page, object_schema, page_schema
+from .document import normalize_and_validate, normalize_page, object_schema, page_schema, signer_position_from_text
 from .errors import PrototypeError
-from .pdf import render_first_page_table_tail, render_table_check
+from .ocr import read_text_hint
+from .pdf import render_first_page_table_tail, render_page, render_table_check
+from .table_grid import read_table_grid
+
+
+def recover_signer_position(pdf, page, directory, data):
+    signer = data.get("invoice", {}).get("signer")
+    if not signer or signer["authority_type"] is not None or not signer["last_name"]:
+        return
+    try:
+        text = read_text_hint(render_page(pdf, page, directory, scale=3200))
+    except (PrototypeError, OSError, subprocess.TimeoutExpired):
+        return
+    if text:
+        signer["authority_type"] = signer_position_from_text(signer["last_name"], text)
+
+
+def reconcile_table_grid(pdf, directory, data, page_report):
+    """Use local cell readings before requesting another vision pass."""
+    lines = data["lines"]
+    if not lines:
+        return
+    page = page_report["page"]
+    try:
+        rows = read_table_grid(render_page(pdf, page, directory, scale=2400))
+        if not rows or (len(lines) == len(rows) == 1 and rows[0].number in (None, 1)):
+            rows = read_table_grid(render_page(pdf, page, directory, scale=3200)) or rows
+    except (PrototypeError, OSError, subprocess.TimeoutExpired):
+        page_report["table_grid"] = {"status": "unavailable"}
+        return
+    page_report["table_grid"] = {"status": "read" if rows else "not_detected", "rows": len(rows)}
+    _apply_local_rows(lines, rows, page_report["table_grid"])
+
+
+def _apply_local_rows(lines, rows, diagnostics):
+    by_number = {row.number: row for row in rows if row.number is not None}
+    counts = Counter(line["line_number"] for line in lines)
+    aligned = len(rows) == len(lines) and bool(by_number) and all(
+        row.number in (None, line["line_number"]) and _compatible_code(line, row)
+        for line, row in zip(lines, rows)
+    )
+    if len(lines) == len(rows) == 1 and _compatible_code(lines[0], rows[0]):
+        line, row = lines[0], rows[0]
+        printed = line["line_number"]
+        if row.number is not None and (printed is None or (printed == 1 and row.number > 1)):
+            line["line_number"] = row.number
+            diagnostics["corrected_line_number"] = row.number
+            counts[row.number] = 1
+    quantities = 0
+    for index, line in enumerate(lines):
+        number = line["line_number"]
+        row = rows[index] if aligned else None
+        if not aligned and counts[number] == 1:
+            row = by_number.get(number)
+        if row is not None and row.quantity is not None and _compatible_code(line, row):
+            if line["quantity"] != row.quantity:
+                quantities += 1
+            line["quantity"] = row.quantity
+    diagnostics["corrected_quantities"] = quantities
+
+
+def _compatible_code(line, row):
+    return line["unit_okei_code"] in (None, row.unit_okei_code)
 
 
 def recheck_table_cells(pdf, directory, image, schema, data, page_report, *, reader, page_count):

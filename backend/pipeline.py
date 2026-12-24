@@ -18,7 +18,7 @@ from .document import (
 from .errors import PrototypeError
 from .page_selection import DEFAULT_SELECTION, resolve_pages
 from .pdf import pdf_page_count, render_page, render_table_start
-from .recovery import recheck_table_cells, recover_first_page_tail
+from .recovery import reconcile_table_grid, recheck_table_cells, recover_first_page_tail, recover_signer_position
 from .storage import write_json
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "result.schema.json"
@@ -62,6 +62,7 @@ def _read_pages(pdf, schema, reader, report, on_page, *, reference):
                     image, page, extraction_schema, page_report, table_start=table_start
                 )
                 data = normalize_page(extracted, extraction_schema)
+                recover_signer_position(pdf, page, work_directory, data)
                 if page == 1 and report["document_page_count"] > 1:
                     recover_first_page_tail(
                         pdf,
@@ -72,6 +73,7 @@ def _read_pages(pdf, schema, reader, report, on_page, *, reference):
                         page_report,
                         reader=reader,
                     )
+                reconcile_table_grid(pdf, work_directory, data, page_report)
                 recheck_table_cells(
                     pdf, work_directory, image, schema, data, page_report,
                     reader=reader, page_count=report["document_page_count"],

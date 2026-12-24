@@ -18,12 +18,13 @@ def read_text_hint(image: bytes) -> str | None:
     return text
 
 
-def read_tesseract(image: bytes, *options: str) -> str | None:
+def read_tesseract(image: bytes, *options: str, page_segmentation: int = 11) -> str | None:
     child_env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
     child_env.pop("OPENAI_API_KEY", None)
     try:
         result = subprocess.run(
-            ["tesseract", "stdin", "stdout", "-l", "rus+eng", "--oem", "1", "--psm", "11", *options],
+            ["tesseract", "stdin", "stdout", "-l", "rus+eng", "--oem", "1",
+             "--psm", str(page_segmentation), *options],
             input=image,
             capture_output=True,
             check=True,

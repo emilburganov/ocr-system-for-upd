@@ -30,8 +30,8 @@ def pdf_page_count(pdf):
     return int(match[1])
 
 
-def render_page(pdf, page, directory):
-    prefix = directory / f"page-{page}"
+def render_page(pdf, page, directory, *, scale=2200):
+    prefix = directory / f"page-{page}-{scale}"
     run_poppler(
         "pdftoppm",
         "-f",
@@ -40,7 +40,7 @@ def render_page(pdf, page, directory):
         str(page),
         "-singlefile",
         "-scale-to",
-        "2200",
+        str(scale),
         "-png",
         str(pdf),
         str(prefix),

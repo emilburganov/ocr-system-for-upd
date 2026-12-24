@@ -13,6 +13,7 @@ from backend import openai_api, pipeline
 from backend.config import OpenAISettings
 from backend.control_reference import ControlReference
 from backend.recognition import create_document_runner
+from backend.table_grid import TableRow
 
 
 class APIResponse(io.BytesIO):
@@ -88,6 +89,12 @@ class PipelineTest(unittest.TestCase):
         ocr_reader = patch("backend.recognition.read_text_hint", return_value=None)
         self.read_ocr = ocr_reader.start()
         self.addCleanup(ocr_reader.stop)
+        grid_renderer = patch("backend.recovery.render_page", return_value=b"grid image")
+        grid_renderer.start()
+        self.addCleanup(grid_renderer.stop)
+        grid_reader = patch("backend.recovery.read_table_grid", return_value=[])
+        self.grid_reader = grid_reader.start()
+        self.addCleanup(grid_reader.stop)
         self.addCleanup(count.stop)
         self.addCleanup(reference.stop)
         self.addCleanup(tail_renderer.stop)
@@ -124,6 +131,24 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(self.render_table_start.call_args.args[1], 63)
         self.assertEqual(send.call_count, 1)
 
+    def test_local_grid_repairs_quantity_and_wrapped_number_before_api_retry(self):
+        primary = {"lines": [
+            {"line_number": n, "unit_okei_code": "796", "quantity": 796} for n in (31, 32, 33)
+        ]}
+        last = {"lines": [{"line_number": 1, "unit_okei_code": "796", "description": "Товар"}]}
+        self.grid_reader.side_effect = [
+            [TableRow(31, "796", Decimal(13)), TableRow(None, "796", Decimal(7)),
+             TableRow(33, "796", Decimal(24))],
+            [TableRow(1001, "796", Decimal(35))],
+        ]
+        report, send = self.run_pipeline(APIResponse(primary), APIResponse(last), selection="3,63")
+        self.assertEqual(send.call_count, 2)
+        result = read_json(self.output / "result.json")["lines"]
+        self.assertEqual([line["line_number"] for line in result], [31, 32, 33, 1001])
+        self.assertEqual([line["quantity"] for line in result], [13, 7, 24, 35])
+        self.assertEqual(report["pages"][0]["table_grid"]["corrected_quantities"], 3)
+        self.assertEqual(report["pages"][1]["table_grid"]["corrected_line_number"], 1001)
+
     @patch("backend.recovery.render_table_check", return_value=b"enlarged table")
     def test_rechecks_wrapped_number_on_sparse_last_page(self, render):
         primary = {"lines": [{"line_number": 1, "description": "Товар"}]}
@@ -155,7 +180,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual([line["quantity"] for line in lines], [2, 5, None])
         self.assertEqual([line["unit_okei_code"] for line in lines], ["796"] * 3)
 
-    def test_unit_price_with_vat_is_truncated_in_streamed_page_and_export(self):
+    def test_unit_price_with_vat_stays_null_in_streamed_page_and_export(self):
         price = Decimal("10.833")
         primary = {"invoice": {"vat_rate": "10,5 %"}, "lines": [
             {"line_number": 1, "price": price, "vat_rate": "20%", "price_with_vat": 999},
@@ -167,7 +192,7 @@ class PipelineTest(unittest.TestCase):
         tail = {"lines": [
             {"line_number": 6, "price": -price, "vat_rate": 20, "description": "Возврат"},
         ]}
-        expected = [Decimal("12.99"), Decimal("10.83"), None, None, None, Decimal("-12.99")]
+        expected = [None] * 6
         runner = create_document_runner(
             openai_api.MODEL, OpenAISettings("test-key", self.base_url),
         )
@@ -410,6 +435,27 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(invoice["total_amount_without_vat"], Decimal("79.45"))
         check = next(c for c in report["arithmetic_checks"] if c["rule"] == "document_net_plus_vat")
         self.assertEqual(check["reason"], "derived_net_total")
+
+    @patch("backend.recovery.read_text_hint", return_value="Генеральный директор\nТестов Ф. И., Устав № 2 от")
+    def test_missing_position_is_read_next_to_signer_surname(self, read_text):
+        data = {"invoice": {"signer": {"last_name": "Тестов", "authority_type": "Устав"}}, "lines": []}
+        self.run_pipeline(APIResponse(data), selection="last")
+        result = read_json(self.output / "result.json")
+        self.assertEqual(result["invoice"]["signer"]["authority_type"], "Генеральный директор")
+
+    def test_basis_document_without_number_keeps_name_and_date(self):
+        basis = {"name": "Договор поставки бн", "date": "2025-01-01", "number": "№ Б/Н"}
+        data = {"invoice": {"transfer_info": {"basis_document": basis}}, "lines": []}
+        self.run_pipeline(APIResponse(data), selection="last")
+        exported = read_json(self.output / "result.json")["invoice"]["transfer_info"]["basis_document"]
+        self.assertEqual(exported, {**basis, "number": None})
+
+    def test_missing_line_total_is_exported_as_null(self):
+        data = {"lines": [{"line_number": 1, "sum_price": Decimal("10.01"), "vat_amount": Decimal("2.00")}]}
+        report, _ = self.run_pipeline(APIResponse(data), selection="2")
+        self.assertIsNone(read_json(self.output / "result.json")["lines"][0]["sum_price_with_vat"])
+        check = next(c for c in report["arithmetic_checks"] if c["rule"] == "net_plus_vat")
+        self.assertEqual(check["reason"], "missing_value")
 
     def test_intermediate_pages_never_request_the_first_or_last(self):
         with patch.object(pipeline, "pdf_page_count", return_value=4), patch.object(

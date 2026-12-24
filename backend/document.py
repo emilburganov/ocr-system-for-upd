@@ -1,7 +1,7 @@
 """Document schemas, normalization and control-document checks."""
 
 import re
-from decimal import ROUND_DOWN, Decimal
+from decimal import Decimal
 
 from jsonschema import Draft7Validator, FormatChecker, ValidationError
 
@@ -16,7 +16,6 @@ TOTAL_COLUMNS = {
 
 
 FINAL_FIELDS = (*TOTAL_COLUMNS.values(), "transfer_info", "signer")
-CENT = Decimal("0.01")
 
 
 def object_schema(properties):
@@ -65,11 +64,7 @@ def normalize_page(value, schema):
     page = normalize_and_validate(value, schema)
     _fill_invoice_details(page.get("invoice", {}))
     for line in page["lines"]:
-        price, rate = line["price"], line["vat_rate"]
         line["price_with_vat"] = None
-        if price is not None and type(rate) in (int, Decimal):
-            gross_price = Decimal(price) * (1 + Decimal(rate) / 100)
-            line["price_with_vat"] = gross_price.quantize(CENT, rounding=ROUND_DOWN)
     return page
 
 
@@ -92,8 +87,41 @@ def assemble_document(extracted_pages, schema):
     return document
 
 
+def signer_position_from_text(surname, text):
+    """Use a clearly printed position near the recognized signer."""
+    position = re.compile(
+        r"(?:(?:генеральный|исполнительный|коммерческий|финансовый) директор"
+        r"|директор|главный бухгалтер|индивидуальный предприниматель)", re.IGNORECASE,
+    )
+    surname_pattern = re.compile(rf"\b{re.escape(surname)}\b", re.IGNORECASE)
+    lines = [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+    candidates = []
+    for index, line in enumerate(lines):
+        if surname_pattern.search(line):
+            start = max(0, index - 3)
+            for other_index, other in enumerate(lines[start:index + 4], start=start):
+                if position.fullmatch(other):
+                    candidates.append((abs(index - other_index), other.casefold()))
+    if not candidates:
+        return None
+    distance = min(distance for distance, _ in candidates)
+    nearest = {title for offset, title in candidates if offset == distance}
+    return next(iter(nearest)).capitalize() if len(nearest) == 1 else None
+
+
 def _fill_invoice_details(invoice):
+    basis = invoice.get("transfer_info", {}).get("basis_document")
+    if basis and basis["number"] and re.fullmatch(
+        r"(?:№\s*)?(?:б\s*[/.-]?\s*н\.?|без\s+номера)", basis["number"].strip(), re.IGNORECASE,
+    ):
+        basis["number"] = None
+
     signer = invoice.get("signer")
+    if signer and signer["authority_type"] and re.match(
+        r"^(?:устав|доверенность|приказ|распоряжение)\b",
+        signer["authority_type"].strip(), re.IGNORECASE,
+    ):
+        signer["authority_type"] = None
     if signer and signer["last_name"]:
         surname = re.sub(r"\s+(?:[^\W\d_]\.\s*)+$", "", signer["last_name"]).strip()
         signer["last_name"] = surname or None
