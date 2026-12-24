@@ -74,3 +74,13 @@ export function uploadOptions(client: QueryClient) {
     retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
   })
 }
+
+
+export function resumeOptions(client: QueryClient) {
+  return mutationOptions({
+    mutationFn: (id: string) => requestJson(`${jobUrl(id)}/resume`, jobSchema, { method: "POST" }),
+    onSuccess: async (_job, id) => {
+      await client.invalidateQueries({ queryKey: jobQuery(id).queryKey })
+    },
+  })
+}

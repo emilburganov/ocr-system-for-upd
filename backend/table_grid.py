@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from decimal import Decimal
 
+from .document import parse_quantity
 from .ocr import read_tesseract
 
 
@@ -143,8 +144,8 @@ def _rows_below_header(code_header, quantity_header, by_cell, words, read_cell, 
         quantity_left = quantity_x + x - code_x
         fragments = [(wx, wy, text) for wx, wy, text in words
                      if quantity_left <= wx < quantity_left + quantity_width and y <= wy < y + height]
-        raw = _join_fragments(fragments, same_line_height=height / 8).replace(",", ".")
-        quantity = Decimal(raw) if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", raw) else None
+        raw = _join_fragments(fragments, same_line_height=height / 8)
+        quantity = parse_quantity(raw)
         number, nx, ny, nw, nh = numbers[0]
         position_cells.append((nx, ny, nw, nh))
         rows.append(TableRow(number, code, quantity))
@@ -196,8 +197,7 @@ def _recover_incomplete_rows(rows, position_cells, code_header, quantity_header,
             raw = read_cell(quantity_left, quantity_top, quantity_right - quantity_left, height)
         if re.fullmatch(r"[0-9]+[.,][0-9]+[.,]", raw):
             raw = raw[:-1]
-        raw = raw.replace(",", ".")
-        quantity = Decimal(raw) if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", raw) else None
+        quantity = parse_quantity(raw)
         recovered.append(TableRow(number, codes[0], quantity))
     return recovered or rows
 

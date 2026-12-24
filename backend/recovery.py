@@ -4,7 +4,7 @@ import subprocess
 from collections import Counter
 
 from .document import normalize_and_validate, normalize_page, object_schema, page_schema, signer_position_from_text
-from .errors import PrototypeError
+from .errors import PrototypeError, TemporaryAPIError
 from .ocr import read_text_hint
 from .pdf import render_first_page_table_tail, render_page, render_table_check
 from .table_grid import read_table_grid
@@ -101,6 +101,8 @@ def recheck_table_cells(pdf, directory, page, image, schema, data, *, reader, pa
             ),
         )
         verified = normalize_and_validate(candidate, check_schema)["lines"]
+    except TemporaryAPIError:
+        raise
     except (PrototypeError, OSError, subprocess.TimeoutExpired, ValueError):
         pass
 
@@ -138,6 +140,8 @@ def recover_first_page_tail(
             ),
         )
         candidate = normalize_page(candidate, extraction_schema)
+    except TemporaryAPIError:
+        raise
     except (PrototypeError, OSError, subprocess.TimeoutExpired, ValueError):
         return
 

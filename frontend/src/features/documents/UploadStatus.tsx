@@ -3,13 +3,16 @@ import { ProgressBar } from "@/components/ProgressBar"
 import { Button } from "@/components/ui/button"
 import { formatFileSize } from "@/lib/format"
 
-export function UploadStatus({ job, file, sent, waiting, error, onRetry, onReset }: {
+export function UploadStatus({ job, file, sent, waiting, error, onRetry, onResume, resuming, resumeError, onReset }: {
   job?: Job
   file?: { name: string; size: number }
   sent: number
   waiting: boolean
   error?: string
   onRetry: () => void
+  onResume: () => void
+  resuming: boolean
+  resumeError?: string
   onReset: () => void
 }) {
   const size = job?.size ?? file?.size ?? 0
@@ -17,7 +20,7 @@ export function UploadStatus({ job, file, sent, waiting, error, onRetry, onReset
   const bytes = Math.min(size, Math.max(job?.received ?? 0, sent))
   const percent = size ? Math.floor(bytes / size * 100) : 0
   const finished = job?.status === "complete" || job?.status === "error"
-  const message = {
+  const message = job?.waiting_for_api ? "Ожидаем ответа API" : {
     uploading: waiting ? "Ожидаем соединения. Загрузка продолжится автоматически." : "Загружаем PDF…",
     queued: "Файл загружен. Ожидает распознавания.",
     processing: job?.current_page != null ? `Распознаём страницу ${job.current_page}…` : "Обрабатываем документ…",
@@ -42,8 +45,11 @@ export function UploadStatus({ job, file, sent, waiting, error, onRetry, onReset
         <span className="text-xs text-muted-foreground font-numeric">
           {formatFileSize(bytes)} из {formatFileSize(size)}
         </span>
+        {job?.status === "error" && job.received === job.size &&
+          <Button size="sm" onClick={onResume} disabled={resuming}>Продолжить распознавание</Button>}
         {(finished || error) && <Button variant="outline" size="sm" onClick={onReset}>Другой PDF</Button>}
       </div>
+      {resumeError && <p role="alert" className="mt-3 text-sm text-destructive">{resumeError}</p>}
       {error && !finished && <div className="mt-3 flex flex-wrap items-center gap-3">
         <p role="alert" className="text-sm text-destructive">{error}</p>
         {file && <Button size="sm" variant="outline" onClick={onRetry}>Продолжить загрузку</Button>}

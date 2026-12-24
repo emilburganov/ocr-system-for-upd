@@ -141,6 +141,13 @@ def _fill_invoice_details(invoice):
                 shipper[field] = vendor_value
 
 
+def parse_quantity(text):
+    number = re.sub(r"[ \u00a0\u202f]", "", text.strip()).replace(",", ".")
+    if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", number):
+        return Decimal(number)
+    return None
+
+
 def normalize_unreadable(value, validator):
     """Keep the output shape and replace unreadable nullable fields with null."""
     schema = validator.schema
@@ -159,7 +166,10 @@ def normalize_unreadable(value, validator):
             **fields,
             **{
                 key: normalize_unreadable(
-                    fields.get(key), validator.evolve(schema=child)
+                    parse_quantity(fields[key])
+                    if key == "quantity" and isinstance(fields.get(key), str)
+                    else fields.get(key),
+                    validator.evolve(schema=child),
                 )
                 for key, child in schema["properties"].items()
             },

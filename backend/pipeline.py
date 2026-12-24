@@ -49,21 +49,28 @@ def _read_page(pdf, page, page_count, directory, schema, reader):
     return data
 
 
-def run(pdf, output, *, create_reader, selection=DEFAULT_SELECTION, on_page=None, on_plan=None):
+def run(
+    pdf, output, *, create_reader, selection=DEFAULT_SELECTION,
+    on_page=None, on_plan=None, on_wait=None,
+):
     records = []
+    previous_usage = {}
+    report_path = output / "report.json"
     error = None
     page = None
     try:
+        if report_path.is_file():
+            previous_usage = json.loads(report_path.read_bytes())["api_usage"]
         page_count = pdf_page_count(pdf)
         selected_pages = resolve_pages(selection, page_count)
-        if on_plan:
-            on_plan(selected_pages, page_count)
-        reader = create_reader(records)
+        extracted = (on_plan(selected_pages, page_count) or {}) if on_plan else {}
+        reader = create_reader(records, on_wait=on_wait)
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-        extracted = {}
         with tempfile.TemporaryDirectory(prefix="upd-prototype-") as directory:
             work_directory = Path(directory)
             for page in selected_pages:
+                if page in extracted:
+                    continue
                 if on_page:
                     on_page(page, None)
                 data = _read_page(pdf, page, page_count, work_directory, schema, reader)
@@ -80,5 +87,8 @@ def run(pdf, output, *, create_reader, selection=DEFAULT_SELECTION, on_page=None
         )
         error = {"page": page, "message": message}
 
-    write_json(output / "report.json", {"api_usage": summarize_usage(records)})
+    usage = summarize_usage(records)
+    for key in usage:
+        usage[key] += previous_usage.get(key, 0)
+    write_json(report_path, {"api_usage": usage})
     return error

@@ -44,6 +44,7 @@ class JobStore:
                 job.update(
                     status="error",
                     current_page=None,
+                    waiting_for_api=False,
                     error="Сервер остановился во время распознавания.",
                 )
                 write_json(path, job)
@@ -99,6 +100,7 @@ class JobStore:
                 "size": size,
                 "status": "uploading",
                 "current_page": None,
+                "waiting_for_api": False,
                 "pages": [],
                 "selection": selection,
                 "result_available": False,
@@ -133,18 +135,22 @@ class JobStore:
                 os.fsync(stream.fileno())
             return True, self._snapshot(job)
 
-    def start(self, job_id):
+    def start(self, job_id, *, resume=False):
         with self.lock:
             job = self._read(job_id)
             snapshot = self._snapshot(job)
-            if job["status"] != "uploading":
+            expected_status = "error" if resume else "uploading"
+            if job["status"] != expected_status:
                 return snapshot
             if snapshot["received"] != job["size"]:
                 raise JobError("conflict", "Загрузка файла ещё не завершена.")
-            job["status"] = "queued"
+            job.update(status="queued", error=None, waiting_for_api=False)
             self._write(job)
             self.executor.submit(self._process, job_id)
             return self._snapshot(job)
+
+    def resume(self, job_id):
+        return self.start(job_id, resume=True)
 
     def artifact(self, job_id, filename):
         self._read(job_id)
@@ -170,6 +176,7 @@ class JobStore:
                 selection=job.get("selection", DEFAULT_SELECTION),
                 on_page=partial(self._record_page, job_id),
                 on_plan=partial(self._record_plan, job_id),
+                on_wait=partial(self._record_wait, job_id),
             )
         except Exception:
             LOGGER.exception("OCR job failed")
@@ -179,10 +186,23 @@ class JobStore:
     def _record_plan(self, job_id, pages, page_count):
         with self.lock:
             job = self._read(job_id)
-            job.update(
-                document_page_count=page_count,
-                pages=[{"number": page, "status": "pending"} for page in pages],
-            )
+            saved = {}
+            planned = []
+            for number in pages:
+                path = self.root / job_id / _page_result_name(number)
+                page = {"number": number, "status": "pending"}
+                if path.is_file():
+                    saved[number] = json.loads(path.read_bytes(), use_decimal=True)
+                    page.update(status="ready", line_count=len(saved[number]["lines"]))
+                planned.append(page)
+            job.update(document_page_count=page_count, pages=planned)
+            self._write(job)
+            return saved
+
+    def _record_wait(self, job_id, waiting):
+        with self.lock:
+            job = self._read(job_id)
+            job["waiting_for_api"] = waiting
             self._write(job)
 
     def _record_page(self, job_id, number, data):
@@ -208,6 +228,7 @@ class JobStore:
             job.update(
                 status="error" if error else "complete",
                 current_page=None,
+                waiting_for_api=False,
                 result_available=(directory / "result.json").is_file(),
                 report_available=(directory / "report.json").is_file(),
                 error=error["message"] if error else None,

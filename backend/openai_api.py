@@ -1,13 +1,14 @@
 """OpenAI-compatible Responses API transport and extraction prompt."""
 
 import base64
+from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 import simplejson as json
 
-from .errors import PrototypeError
+from .errors import PrototypeError, TemporaryAPIError
 
 MODEL = "gpt-4.1-mini"
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
@@ -32,8 +33,9 @@ Quantity — количество из графы 3 справа от обозн
 Price — графа 4, sum_price — графа 5, excise — графа 6,
 vat_rate — графа 7, vat_amount — графа 8, sum_price_with_vat — графа 9.
 Для price_with_vat всегда возвращай null.
-Денежные значения и количество передавай числами с точкой без пробелов,
-точно по исходным цифрам. Код ОКЕИ из графы 2 и номера документов — строки,
+Количество перепиши строкой как в ячейке, сохрани десятичный разделитель.
+Например, для «7,000» верни строку «7,000». Пробелы могут разделять тысячи.
+Денежные значения передавай числами с точкой без пробелов. Код ОКЕИ из графы 2 и номера документов — строки,
 сохраняй ведущие нули. Единица измерения берётся из графы 2а.
 Ставку НДС в реквизитах и в строках верни числом в процентных пунктах без знака
 процента. Для «Без НДС» верни null, для «0%» — 0. «Без акциза» сохраняй текстом.
@@ -86,7 +88,7 @@ def api_schema(schema, definitions):
     }
     if "properties" in schema:
         result["properties"] = {
-            key: api_schema(value, definitions)
+            key: {"type": ["string", "null"]} if key == "quantity" else api_schema(value, definitions)
             for key, value in schema["properties"].items()
         }
     if "items" in schema:
@@ -118,28 +120,46 @@ def responses_url(base_url):
 class OpenAIPageReader:
     """Read page images and collect token usage for the document run."""
 
-    def __init__(self, *, model, key, endpoint, read_ocr, usage_records):
+    def __init__(self, *, model, key, endpoint, read_ocr, usage_records, on_wait=None):
         self.model = model
         self._key = key
         self.endpoint = endpoint
         self._read_ocr = read_ocr
         self._usage_records = usage_records
+        self._on_wait = on_wait
 
     def read(self, image, page, schema, *, additional_instruction="", table_start=None):
         request = self._build_request(
             image, page, schema, additional_instruction, self._read_ocr(image), table_start
         )
-        try:
-            with urlopen(request, timeout=120) as response:
-                payload = json.loads(response.read())
-        except HTTPError as error:
-            raise PrototypeError(self._http_error_message(error)) from error
-        except URLError as error:
-            raise PrototypeError("Не удалось соединиться с OpenAI API.") from error
+        payload = self._send(request)
 
         if payload.get("usage") is not None:
             self._usage_records.append(payload["usage"])
         return decode_extraction(payload)
+
+    def _send(self, request):
+        delays = (2, 4, 8, 16)
+        for attempt in range(len(delays) + 1):
+            try:
+                with urlopen(request, timeout=120) as response:
+                    return json.loads(response.read())
+            except HTTPError as error:
+                if error.code not in {429, 502, 503, 504}:
+                    raise PrototypeError(self._http_error_message(error)) from error
+                if attempt == len(delays):
+                    raise TemporaryAPIError(self._http_error_message(error)) from error
+                error.close()
+            except URLError as error:
+                raise PrototypeError("Не удалось соединиться с OpenAI API.") from error
+
+            if self._on_wait:
+                self._on_wait(True)
+            try:
+                sleep(delays[attempt])
+            finally:
+                if self._on_wait:
+                    self._on_wait(False)
 
     def _build_request(self, image, page, schema, additional_instruction, ocr_hint, table_start):
         instruction = (

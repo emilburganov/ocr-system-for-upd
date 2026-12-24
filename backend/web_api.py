@@ -112,6 +112,11 @@ async def start_recognition(job_id: JobId, request: Request, jobs: Jobs):
     return await run_in_threadpool(jobs.start, job_id)
 
 
+@router.post("/{job_id}/resume", status_code=202)
+def resume_recognition(job_id: JobId, jobs: Jobs):
+    return jobs.resume(job_id)
+
+
 @router.get("/{job_id}/pages/{page}")
 def get_page(job_id: JobId, page: PageNumber, jobs: Jobs):
     path = jobs.page_result(job_id, page)
