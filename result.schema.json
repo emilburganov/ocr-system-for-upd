@@ -1,0 +1,392 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "УПД — проект контракта 0.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "invoice",
+    "lines"
+  ],
+  "properties": {
+    "invoice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "number",
+        "invoice_date",
+        "vendor_name",
+        "vendor_inn",
+        "vendor_ogrn",
+        "vendor_kpp",
+        "vendor_address",
+        "vendor_phone",
+        "vendor_email",
+        "vendor_website",
+        "vendor_bank",
+        "vendor_bank_account",
+        "vendor_bank_corr_account",
+        "vendor_bank_bic",
+        "currency",
+        "currency_code",
+        "currency_name",
+        "currency_rate",
+        "total_amount",
+        "total_amount_without_vat",
+        "total_vat_amount",
+        "delivery_days",
+        "payment_terms",
+        "vat_rate",
+        "delivery_condition",
+        "delivery_date",
+        "shipper",
+        "consignee",
+        "buyer",
+        "shipping_document",
+        "transfer_info",
+        "signer"
+      ],
+      "properties": {
+        "number": {
+          "$ref": "#/definitions/text"
+        },
+        "invoice_date": {
+          "$ref": "#/definitions/date"
+        },
+        "vendor_name": {
+          "$ref": "#/definitions/text"
+        },
+        "vendor_inn": {
+          "$ref": "#/definitions/text"
+        },
+        "vendor_ogrn": {
+          "$ref": "#/definitions/text"
+        },
+        "vendor_kpp": {
+          "$ref": "#/definitions/text"
+        },
+        "vendor_address": {
+          "$ref": "#/definitions/text"
+        },
+        "vendor_phone": {
+          "$ref": "#/definitions/text"
+        },
+        "vendor_email": {
+          "$ref": "#/definitions/text"
+        },
+        "vendor_website": {
+          "$ref": "#/definitions/text"
+        },
+        "vendor_bank": {
+          "$ref": "#/definitions/text"
+        },
+        "vendor_bank_account": {
+          "$ref": "#/definitions/text"
+        },
+        "vendor_bank_corr_account": {
+          "$ref": "#/definitions/text"
+        },
+        "vendor_bank_bic": {
+          "$ref": "#/definitions/text"
+        },
+        "currency": {
+          "$ref": "#/definitions/text"
+        },
+        "currency_code": {
+          "$ref": "#/definitions/text"
+        },
+        "currency_name": {
+          "$ref": "#/definitions/text"
+        },
+        "currency_rate": {
+          "$ref": "#/definitions/decimal"
+        },
+        "total_amount": {
+          "$ref": "#/definitions/decimal"
+        },
+        "total_amount_without_vat": {
+          "$ref": "#/definitions/decimal"
+        },
+        "total_vat_amount": {
+          "$ref": "#/definitions/decimal"
+        },
+        "delivery_days": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "payment_terms": {
+          "$ref": "#/definitions/text"
+        },
+        "vat_rate": {
+          "$ref": "#/definitions/numberOrText"
+        },
+        "delivery_condition": {
+          "$ref": "#/definitions/text"
+        },
+        "delivery_date": {
+          "$ref": "#/definitions/date"
+        },
+        "shipper": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "same_as_vendor",
+            "name",
+            "inn",
+            "kpp",
+            "address"
+          ],
+          "properties": {
+            "same_as_vendor": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "name": {
+              "$ref": "#/definitions/text"
+            },
+            "inn": {
+              "$ref": "#/definitions/text"
+            },
+            "kpp": {
+              "$ref": "#/definitions/text"
+            },
+            "address": {
+              "$ref": "#/definitions/text"
+            }
+          }
+        },
+        "consignee": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "inn",
+            "kpp",
+            "address"
+          ],
+          "properties": {
+            "name": {
+              "$ref": "#/definitions/text"
+            },
+            "inn": {
+              "$ref": "#/definitions/text"
+            },
+            "kpp": {
+              "$ref": "#/definitions/text"
+            },
+            "address": {
+              "$ref": "#/definitions/text"
+            }
+          }
+        },
+        "buyer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "inn",
+            "kpp",
+            "address"
+          ],
+          "properties": {
+            "name": {
+              "$ref": "#/definitions/text"
+            },
+            "inn": {
+              "$ref": "#/definitions/text"
+            },
+            "kpp": {
+              "$ref": "#/definitions/text"
+            },
+            "address": {
+              "$ref": "#/definitions/text"
+            }
+          }
+        },
+        "shipping_document": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "number",
+            "date"
+          ],
+          "properties": {
+            "name": {
+              "$ref": "#/definitions/text"
+            },
+            "number": {
+              "$ref": "#/definitions/text"
+            },
+            "date": {
+              "$ref": "#/definitions/date"
+            }
+          }
+        },
+        "transfer_info": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "operation_description",
+            "operation_type",
+            "transfer_date",
+            "basis_document"
+          ],
+          "properties": {
+            "operation_description": {
+              "$ref": "#/definitions/text"
+            },
+            "operation_type": {
+              "$ref": "#/definitions/text"
+            },
+            "transfer_date": {
+              "$ref": "#/definitions/date"
+            },
+            "basis_document": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "number",
+                "date"
+              ],
+              "properties": {
+                "name": {
+                  "$ref": "#/definitions/text"
+                },
+                "number": {
+                  "$ref": "#/definitions/text"
+                },
+                "date": {
+                  "$ref": "#/definitions/date"
+                }
+              }
+            }
+          }
+        },
+        "signer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "authority_type",
+            "last_name",
+            "first_name"
+          ],
+          "properties": {
+            "type": {
+              "$ref": "#/definitions/text"
+            },
+            "authority_type": {
+              "$ref": "#/definitions/text"
+            },
+            "last_name": {
+              "$ref": "#/definitions/text"
+            },
+            "first_name": {
+              "$ref": "#/definitions/text"
+            }
+          }
+        }
+      }
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "line_number",
+          "description",
+          "quantity",
+          "unit",
+          "unit_okei_code",
+          "price",
+          "sum_price",
+          "price_with_vat",
+          "sum_price_with_vat",
+          "vat_amount",
+          "vat_rate",
+          "excise"
+        ],
+        "properties": {
+          "line_number": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": {
+            "$ref": "#/definitions/text"
+          },
+          "quantity": {
+            "$ref": "#/definitions/decimal"
+          },
+          "unit": {
+            "$ref": "#/definitions/text"
+          },
+          "unit_okei_code": {
+            "$ref": "#/definitions/text"
+          },
+          "price": {
+            "$ref": "#/definitions/decimal"
+          },
+          "sum_price": {
+            "$ref": "#/definitions/decimal"
+          },
+          "price_with_vat": {
+            "$ref": "#/definitions/decimal"
+          },
+          "sum_price_with_vat": {
+            "$ref": "#/definitions/decimal"
+          },
+          "vat_amount": {
+            "$ref": "#/definitions/decimal"
+          },
+          "vat_rate": {
+            "$ref": "#/definitions/numberOrText"
+          },
+          "excise": {
+            "$ref": "#/definitions/numberOrText"
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "text": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "\\S"
+    },
+    "decimal": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "date": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "numberOrText": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/decimal"
+        },
+        {
+          "$ref": "#/definitions/text"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+.playwright-mcp/
+.env
+.env.*
+!.env.example
+/УПД.pdf
+output/
+node_modules/
+frontend/dist/
