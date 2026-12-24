@@ -16,7 +16,6 @@ export function DocumentWorkspace({ initialJob }: { initialJob: string | null })
             <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
             <span>УПД / OCR</span>
           </div>
-          <span className="header-note">Обработка документов</span>
         </div>
       </header>
       <main className="shell workspace">
