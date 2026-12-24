@@ -8,7 +8,6 @@ from urllib.request import Request, urlopen
 import simplejson as json
 
 from .errors import PrototypeError
-from .storage import write_json
 
 MODEL = "gpt-4.1-mini"
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
@@ -116,52 +115,30 @@ def responses_url(base_url):
 
 
 class OpenAIPageReader:
-    """Read page images and save the provider's response for each attempt."""
+    """Read page images and collect token usage for the document run."""
 
-    def __init__(self, *, model, key, endpoint, responses_dir, read_ocr):
+    def __init__(self, *, model, key, endpoint, read_ocr, usage_records):
         self.model = model
         self._key = key
         self.endpoint = endpoint
-        self.responses_dir = responses_dir
         self._read_ocr = read_ocr
+        self._usage_records = usage_records
 
-    def read(
-        self, image, page, schema, attempt, *, file_name=None, additional_instruction="",
-        table_start=None,
-    ):
-        path = self.responses_dir / (file_name or f"page-{page:02}.json")
-        ocr_hint = self._read_ocr(image)
-        if ocr_hint is None:
-            attempt["local_ocr"] = "unavailable"
-        else:
-            attempt["local_ocr"] = "included" if ocr_hint else "empty"
+    def read(self, image, page, schema, *, additional_instruction="", table_start=None):
         request = self._build_request(
-            image, page, schema, additional_instruction, ocr_hint, table_start
+            image, page, schema, additional_instruction, self._read_ocr(image), table_start
         )
         try:
             with urlopen(request, timeout=120) as response:
-                attempt["request_id"] = response.headers.get("x-request-id")
                 payload = json.loads(response.read())
         except HTTPError as error:
-            message = self._record_http_error(error, page, path, attempt)
-            raise PrototypeError(message) from error
+            raise PrototypeError(self._http_error_message(error)) from error
         except URLError as error:
             raise PrototypeError("Не удалось соединиться с OpenAI API.") from error
 
-        attempt.update(
-            response_id=payload.get("id"),
-            response_model=payload.get("model"),
-            usage=payload.get("usage"),
-        )
-        record = {"page": page, "request_id": attempt["request_id"]}
-        for field in ("id", "model", "status", "incomplete_details", "usage", "output"):
-            if field in payload:
-                record[field] = payload[field]
-        try:
-            record["extracted"] = decode_extraction(payload)
-            return record["extracted"]
-        finally:
-            self._save_response(path, record, attempt)
+        if payload.get("usage") is not None:
+            self._usage_records.append(payload["usage"])
+        return decode_extraction(payload)
 
     def _build_request(self, image, page, schema, additional_instruction, ocr_hint, table_start):
         instruction = (
@@ -210,29 +187,13 @@ class OpenAIPageReader:
         )
 
     @staticmethod
-    def _save_response(path, record, attempt):
-        write_json(path, record)
-        attempt["response_file"] = f"responses/{path.name}"
-
-    def _record_http_error(self, error, page, path, attempt):
-        attempt["request_id"] = error.headers.get("x-request-id")
+    def _http_error_message(error):
+        code = None
         with error:
             try:
-                api_error = json.loads(error.read()).get("error") or {}
-                attempt["api_error_code"] = api_error.get("code")
+                code = (json.loads(error.read()).get("error") or {}).get("code")
             except ValueError:
                 pass
-        code = attempt.get("api_error_code")
-        self._save_response(
-            path,
-            {
-                "page": page,
-                "request_id": attempt["request_id"],
-                "http_status": error.code,
-                "api_error_code": code,
-            },
-            attempt,
-        )
         if error.code == 401 and code == "invalid_api_key":
             return (
                 "OpenAI API отклонил ключ (HTTP 401, invalid_api_key). "

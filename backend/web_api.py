@@ -123,4 +123,12 @@ def download_artifact(
     job_id: JobId, filename: Literal["result.json", "report.json"], jobs: Jobs
 ):
     path = jobs.artifact(job_id, filename)
+    if filename == "report.json":
+        usage = json.loads(path.read_bytes()).get("api_usage", {})
+        return JSONResponse(
+            {"api_usage": {key: usage.get(key, 0) for key in (
+                "input_tokens", "cached_input_tokens", "output_tokens",
+            )}},
+            headers={"Content-Disposition": 'attachment; filename="report.json"'},
+        )
     return FileResponse(path, media_type="application/json", filename=filename)

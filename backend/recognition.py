@@ -1,7 +1,6 @@
 """Connect the document pipeline to the configured OCR provider."""
 
 from functools import partial
-from pathlib import Path
 
 from .config import OpenAISettings
 from .errors import PrototypeError
@@ -13,15 +12,15 @@ from .pipeline import run
 def create_document_runner(model: str, settings: OpenAISettings):
     """Build the document runner for the web server."""
 
-    def create_reader(responses_dir: Path):
+    def create_reader(usage_records):
         if not settings.key:
             raise PrototypeError("Укажите OPENAI_API_KEY в файле .env или в окружении.")
         return OpenAIPageReader(
             model=model,
             key=settings.key,
             endpoint=responses_url(settings.base_url),
-            responses_dir=responses_dir,
+            usage_records=usage_records,
             read_ocr=read_text_hint,
         )
 
-    return partial(run, model=model, create_reader=create_reader)
+    return partial(run, create_reader=create_reader)

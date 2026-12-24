@@ -164,14 +164,13 @@ class JobStore:
             self._write(job)
         (directory / "pages").mkdir(exist_ok=True)
         try:
-            report = self.recognize_document(
+            error = self.recognize_document(
                 directory / "document.pdf",
                 directory,
                 selection=job.get("selection", DEFAULT_SELECTION),
                 on_page=partial(self._record_page, job_id),
                 on_plan=partial(self._record_plan, job_id),
             )
-            error = report.get("error")
         except Exception:
             LOGGER.exception("OCR job failed")
             error = {"message": "Сервер не смог завершить распознавание."}

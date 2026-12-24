@@ -22,24 +22,21 @@ def recover_signer_position(pdf, page, directory, data):
         signer["authority_type"] = signer_position_from_text(signer["last_name"], text)
 
 
-def reconcile_table_grid(pdf, directory, data, page_report):
+def reconcile_table_grid(pdf, directory, page, data):
     """Use local cell readings before requesting another vision pass."""
     lines = data["lines"]
     if not lines:
         return
-    page = page_report["page"]
     try:
         rows = read_table_grid(render_page(pdf, page, directory, scale=2400))
         if not rows or (len(lines) == len(rows) == 1 and rows[0].number in (None, 1)):
             rows = read_table_grid(render_page(pdf, page, directory, scale=3200)) or rows
     except (PrototypeError, OSError, subprocess.TimeoutExpired):
-        page_report["table_grid"] = {"status": "unavailable"}
         return
-    page_report["table_grid"] = {"status": "read" if rows else "not_detected", "rows": len(rows)}
-    _apply_local_rows(lines, rows, page_report["table_grid"])
+    _apply_local_rows(lines, rows)
 
 
-def _apply_local_rows(lines, rows, diagnostics):
+def _apply_local_rows(lines, rows):
     by_number = {row.number: row for row in rows if row.number is not None}
     counts = Counter(line["line_number"] for line in lines)
     aligned = len(rows) == len(lines) and bool(by_number) and all(
@@ -51,27 +48,21 @@ def _apply_local_rows(lines, rows, diagnostics):
         printed = line["line_number"]
         if row.number is not None and (printed is None or (printed == 1 and row.number > 1)):
             line["line_number"] = row.number
-            diagnostics["corrected_line_number"] = row.number
             counts[row.number] = 1
-    quantities = 0
     for index, line in enumerate(lines):
         number = line["line_number"]
         row = rows[index] if aligned else None
         if not aligned and counts[number] == 1:
             row = by_number.get(number)
         if row is not None and row.quantity is not None and _compatible_code(line, row):
-            if line["quantity"] != row.quantity:
-                quantities += 1
             line["quantity"] = row.quantity
-    diagnostics["corrected_quantities"] = quantities
 
 
 def _compatible_code(line, row):
     return line["unit_okei_code"] in (None, row.unit_okei_code)
 
 
-def recheck_table_cells(pdf, directory, image, schema, data, page_report, *, reader, page_count):
-    page = page_report["page"]
+def recheck_table_cells(pdf, directory, page, image, schema, data, *, reader, page_count):
     lines = data["lines"]
     suspicious = []
     for line in lines:
@@ -93,14 +84,11 @@ def recheck_table_cells(pdf, directory, image, schema, data, page_report, *, rea
         **object_schema({"lines": {"type": "array", "items": object_schema(fields)}}),
         "definitions": schema["definitions"],
     }
-    retry = {"region": "table_cells"}
-    page_report.setdefault("retries", []).append(retry)
     verified = []
     try:
         crop = render_table_check(pdf, page, directory, image, number_only=check_number)
         candidate = reader.read(
-            image, page, check_schema, retry, table_start=crop,
-            file_name=f"page-{page:02}-table-check.json",
+            image, page, check_schema, table_start=crop,
             additional_instruction=(
                 "Независимо перечитай только запрошенные ячейки каждой товарной строки. "
                 "Найди заголовки и границы граф на этой странице независимо от смещения таблицы. "
@@ -113,9 +101,8 @@ def recheck_table_cells(pdf, directory, image, schema, data, page_report, *, rea
             ),
         )
         verified = normalize_and_validate(candidate, check_schema)["lines"]
-        retry["status"] = "processed" if len(verified) == len(lines) else "unmatched_rows"
     except (PrototypeError, OSError, subprocess.TimeoutExpired, ValueError):
-        retry["status"] = "error"
+        pass
 
     if check_number and len(verified) == 1:
         number = verified[0]["line_number"]
@@ -132,12 +119,10 @@ def recheck_table_cells(pdf, directory, image, schema, data, page_report, *, rea
 
 
 def recover_first_page_tail(
-    pdf, directory, full_page_image, schema, data, page_report, *, reader
+    pdf, directory, full_page_image, schema, data, *, reader
 ):
     lines = data["lines"]
     present = {line["line_number"] for line in lines}
-    retry = {"region": "first_page_table_tail"}
-    page_report.setdefault("retries", []).append(retry)
     extraction_schema = page_schema(schema, 1, 1, lines_only=True)
     try:
         image = render_first_page_table_tail(pdf, directory, full_page_image)
@@ -145,8 +130,6 @@ def recover_first_page_tail(
             image,
             1,
             extraction_schema,
-            retry,
-            file_name="page-01-tail.json",
             additional_instruction=(
                 "На изображении нижний фрагмент страницы. Верни все целиком видимые товарные "
                 "строки с разборчивыми печатными номерами. Пропусти обрезанную верхнюю строку, "
@@ -155,8 +138,7 @@ def recover_first_page_tail(
             ),
         )
         candidate = normalize_page(candidate, extraction_schema)
-    except (PrototypeError, OSError, subprocess.TimeoutExpired, ValueError) as error:
-        retry.update(status="error", recovered_line_numbers=[], error=str(error))
+    except (PrototypeError, OSError, subprocess.TimeoutExpired, ValueError):
         return
 
     counts = Counter(line["line_number"] for line in candidate["lines"])
@@ -183,8 +165,3 @@ def recover_first_page_tail(
             len(lines),
         )
         lines.insert(index, recovered[number])
-    retry.update(
-        status="processed",
-        observed_line_numbers=list(counts),
-        recovered_line_numbers=sorted(recovered),
-    )
