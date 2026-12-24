@@ -11,7 +11,7 @@ from .pipeline import run
 
 
 def create_document_runner(model: str, settings: OpenAISettings):
-    """Build the same document runner for the CLI and the web server."""
+    """Build the document runner for the web server."""
 
     def create_reader(responses_dir: Path):
         if not settings.key:

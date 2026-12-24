@@ -1,4 +1,4 @@
-"""Shared configuration for the CLI and the web server."""
+"""Configuration for the web server."""
 
 import os
 from dataclasses import dataclass, field

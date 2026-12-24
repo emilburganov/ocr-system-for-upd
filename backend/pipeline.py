@@ -103,7 +103,7 @@ def run(
     on_page=None,
     on_plan=None,
 ):
-    """Run the same document pipeline for the CLI and the web interface."""
+    """Recognize selected PDF pages and write the result and verification report."""
     report = {
         "document": pdf.name,
         "model": model,

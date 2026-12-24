@@ -1,7 +1,6 @@
 import { z } from "zod"
 
 export const MAX_FILE_SIZE = 150 * 1024 * 1024
-export const DEFAULT_SELECTION = "sample"
 const ACTIVE_KEY = "upd-ocr.active"
 const STORE = "uploads"
 const idSchema = z.string().regex(/^[a-f0-9]{32}$/)
@@ -60,7 +59,7 @@ export async function savePendingFile(file: File, selection: string) {
 
 export async function pendingFile(id: string) {
   const value: unknown = await fileTransaction("readonly", (store) => store.get(id))
-  if (value instanceof File) return { file: value, selection: DEFAULT_SELECTION }
+  if (value instanceof File) return { file: value, selection: "sample" }
   const parsed = pendingSchema.safeParse(value)
   return parsed.success ? parsed.data : null
 }

@@ -3,11 +3,11 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm, useWatch } from "react-hook-form"
 import { z } from "zod"
 import { Button } from "@/components/ui/button"
-import { DEFAULT_SELECTION, MAX_FILE_SIZE } from "@/lib/pending-file"
+import { MAX_FILE_SIZE } from "@/lib/pending-file"
 import { cn } from "@/lib/utils"
 
 const formSchema = z.object({
-  mode: z.enum(["sample", "first", "last", "interior", "all", "custom"]),
+  mode: z.enum(["all", "custom"]),
   pages: z.string().trim().max(3000),
   file: z.instanceof(File, { error: "Выберите PDF-файл." })
     .refine((file) => /\.pdf$/i.test(file.name), "Выберите файл в формате PDF.")
@@ -23,7 +23,7 @@ export function FileDropForm({ onFile }: { onFile: (file: File, selection: strin
   const [dragging, setDragging] = useState(false)
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
-    defaultValues: { mode: DEFAULT_SELECTION, pages: "" },
+    defaultValues: { mode: "all", pages: "" },
   })
   const mode = useWatch({ control: form.control, name: "mode" })
   const { errors, isSubmitting } = form.formState
@@ -46,12 +46,8 @@ export function FileDropForm({ onFile }: { onFile: (file: File, selection: strin
         <label className="grid gap-1 text-sm font-medium">
           Какие страницы обработать
           <select {...form.register("mode")} className="h-10 rounded-md border bg-white px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring">
-            <option value="sample">Первые две и последняя</option>
-            <option value="first">Только первая</option>
-            <option value="last">Только последняя</option>
-            <option value="interior">Без первой и последней</option>
             <option value="all">Все страницы</option>
-            <option value="custom">Указать номера и диапазоны</option>
+            <option value="custom">Выбранные страницы</option>
           </select>
         </label>
         {mode === "custom" && <label className="grid gap-1 text-sm font-medium">

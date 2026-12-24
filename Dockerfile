@@ -22,7 +22,7 @@ RUN apt-get update \
 COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir -r requirements.txt
 COPY backend/*.py ./backend/
-COPY result.schema.json upd_cli.py ./
+COPY result.schema.json ./
 COPY --from=frontend-build /app/frontend/dist ./frontend/dist
 
 USER 10001:10001
