@@ -19,7 +19,7 @@ from .pdf import pdf_page_count, render_page, render_table_start
 from .recovery import reconcile_table_grid, recheck_table_cells, recover_first_page_tail, recover_signer_position
 from .storage import write_json
 
-SCHEMA_PATH = Path(__file__).resolve().parent.parent / "result.schema.json"
+SCHEMA_PATH = Path(__file__).resolve().parent.parent / "docs" / "result.schema.json"
 RUN_ERRORS = (PrototypeError, OSError, subprocess.TimeoutExpired, ValueError)
 
 

@@ -23,7 +23,7 @@ RUN apt-get update \
 COPY requirements.txt ./
 RUN --mount=type=cache,id=upd-pip,target=/root/.cache/pip python -m pip install -r requirements.txt
 COPY backend/*.py ./backend/
-COPY result.schema.json ./
+COPY docs/result.schema.json ./docs/
 COPY --from=frontend-build /app/frontend/dist ./frontend/dist
 
 USER 10001:10001
