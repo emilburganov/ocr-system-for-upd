@@ -1,0 +1,20 @@
+services:
+  app:
+    build: .
+    init: true
+    env_file: .env
+    ports:
+      - "127.0.0.1:${UPD_HTTP_PORT:-8000}:8000"
+    volumes:
+      - data:/data
+    tmpfs:
+      - /tmp:mode=1777
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 2m30s
+
+volumes:
+  data:

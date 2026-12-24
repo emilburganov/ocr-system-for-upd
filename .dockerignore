@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+**/.env
+**/.env.*
+.venv
+.playwright-mcp
+**/__pycache__
+**/node_modules
+frontend/dist
+output
+tests
+**/*.[pP][dD][fF]
