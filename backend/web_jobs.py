@@ -1,0 +1,224 @@
+"""Disk-backed upload sessions and background OCR jobs for the web app."""
+
+import logging
+import os
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from pathlib import Path
+from threading import Lock
+from typing import Literal
+
+import simplejson as json
+
+from .errors import PrototypeError
+from .page_selection import DEFAULT_SELECTION, selection_tokens
+from .storage import write_json
+
+CHUNK_SIZE = 1024 * 1024
+MAX_FILE_SIZE = 150 * CHUNK_SIZE
+LOGGER = logging.getLogger(__name__)
+
+
+class JobError(Exception):
+    def __init__(
+        self, reason: Literal["invalid_request", "not_found", "conflict"], message: str
+    ):
+        super().__init__(message)
+        self.reason = reason
+
+
+def _page_result_name(page_number: int) -> str:
+    return f"pages/page-{page_number:02}.json"
+
+
+class JobStore:
+    def __init__(self, root, recognize_document):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.recognize_document = recognize_document
+        self.lock = Lock()
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="upd-ocr")
+        for path in self.root.glob("*/job.json"):
+            job = json.loads(path.read_text(encoding="utf-8"))
+            if job["status"] in {"queued", "processing"}:
+                job.update(
+                    status="error",
+                    current_page=None,
+                    error="Сервер остановился во время распознавания.",
+                )
+                write_json(path, job)
+
+    def close(self):
+        self.executor.shutdown(wait=True, cancel_futures=True)
+
+    def _read(self, job_id):
+        path = self.root / job_id / "job.json"
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError as error:
+            raise JobError("not_found", "Загрузка не найдена.") from error
+
+    def _write(self, job):
+        write_json(self.root / job["id"] / "job.json", job)
+
+    def _snapshot(self, job):
+        path = self.root / job["id"] / "document.pdf"
+        return {**job, "received": path.stat().st_size if path.exists() else 0}
+
+    def create(self, job_id, name, size, selection=DEFAULT_SELECTION):
+        if (
+            not isinstance(name, str)
+            or not name.lower().endswith(".pdf")
+            or len(name) > 255
+        ):
+            raise JobError("invalid_request", "Выберите PDF-файл.")
+        if type(size) is not int or not 0 < size <= MAX_FILE_SIZE:
+            raise JobError("invalid_request", "Допустимый размер файла — до 150 МБ.")
+        try:
+            selection, _ = selection_tokens(selection)
+        except PrototypeError as error:
+            raise JobError("invalid_request", str(error)) from error
+        with self.lock:
+            directory = self.root / job_id
+            directory.mkdir(exist_ok=True, mode=0o700)
+            if (directory / "job.json").exists():
+                job = self._read(job_id)
+                if (
+                    job["name"] != name
+                    or job["size"] != size
+                    or job.get("selection", DEFAULT_SELECTION) != selection
+                ):
+                    raise JobError(
+                        "conflict",
+                        "Эта загрузка относится к другому файлу или выбору страниц.",
+                    )
+                return self._snapshot(job)
+            job = {
+                "id": job_id,
+                "name": name,
+                "size": size,
+                "status": "uploading",
+                "current_page": None,
+                "pages": [],
+                "selection": selection,
+                "result_available": False,
+                "report_available": False,
+                "error": None,
+            }
+            self._write(job)
+            return self._snapshot(job)
+
+    def get(self, job_id):
+        with self.lock:
+            return self._snapshot(self._read(job_id))
+
+    def append(self, job_id, offset, chunk):
+        """Return whether the chunk was accepted and the current upload state."""
+        with self.lock:
+            job = self._read(job_id)
+            position = self._snapshot(job)["received"]
+            if offset != position or job["status"] != "uploading":
+                return False, self._snapshot(job)
+            if (
+                not chunk
+                or len(chunk) > CHUNK_SIZE
+                or offset + len(chunk) > job["size"]
+            ):
+                raise JobError("invalid_request", "Некорректный размер части файла.")
+            if offset == 0 and b"%PDF-" not in chunk[:1024]:
+                raise JobError("invalid_request", "Файл не распознан как PDF.")
+            with (self.root / job_id / "document.pdf").open("ab") as stream:
+                stream.write(chunk)
+                stream.flush()
+                os.fsync(stream.fileno())
+            return True, self._snapshot(job)
+
+    def start(self, job_id):
+        with self.lock:
+            job = self._read(job_id)
+            snapshot = self._snapshot(job)
+            if job["status"] != "uploading":
+                return snapshot
+            if snapshot["received"] != job["size"]:
+                raise JobError("conflict", "Загрузка файла ещё не завершена.")
+            job["status"] = "queued"
+            self._write(job)
+            self.executor.submit(self._process, job_id)
+            return self._snapshot(job)
+
+    def artifact(self, job_id, filename):
+        self._read(job_id)
+        path = self.root / job_id / filename
+        if not path.is_file():
+            raise JobError("not_found", "Результат ещё не готов.")
+        return path
+
+    def page_result(self, job_id, page_number):
+        return self.artifact(job_id, _page_result_name(page_number))
+
+    def _process(self, job_id):
+        directory = self.root / job_id
+        with self.lock:
+            job = self._read(job_id)
+            job["status"] = "processing"
+            self._write(job)
+        (directory / "pages").mkdir(exist_ok=True)
+        try:
+            report = self.recognize_document(
+                directory / "document.pdf",
+                directory,
+                selection=job.get("selection", DEFAULT_SELECTION),
+                on_page=partial(self._record_page, job_id),
+                on_plan=partial(self._record_plan, job_id),
+            )
+            error = report.get("error")
+        except Exception:
+            LOGGER.exception("OCR job failed")
+            error = {"message": "Сервер не смог завершить распознавание."}
+        self._finish_job(job_id, error)
+
+    def _record_plan(self, job_id, pages, page_count):
+        with self.lock:
+            job = self._read(job_id)
+            job.update(
+                document_page_count=page_count,
+                pages=[{"number": page, "status": "pending"} for page in pages],
+            )
+            self._write(job)
+
+    def _record_page(self, job_id, number, data, check):
+        with self.lock:
+            job = self._read(job_id)
+            page = next(item for item in job["pages"] if item["number"] == number)
+            if data is None:
+                job["current_page"] = number
+                page["status"] = "processing"
+                self._write(job)
+                return
+
+            path = self.root / job_id / _page_result_name(number)
+            write_json(path, data)
+            page.update(status="ready", line_count=len(data["lines"]))
+            if check["status"] != "not_checked":
+                page.update(
+                    missing_numbers=check["missing_line_numbers"],
+                    sequence_matches=check["status"] == "match",
+                )
+            job["current_page"] = None
+            self._write(job)
+
+    def _finish_job(self, job_id, error):
+        directory = self.root / job_id
+        with self.lock:
+            job = self._read(job_id)
+            job.update(
+                status="error" if error else "complete",
+                current_page=None,
+                result_available=(directory / "result.json").is_file(),
+                report_available=(directory / "report.json").is_file(),
+                error=error["message"] if error else None,
+            )
+            for page in job["pages"]:
+                if page["status"] == "processing":
+                    page["status"] = "error"
+            self._write(job)

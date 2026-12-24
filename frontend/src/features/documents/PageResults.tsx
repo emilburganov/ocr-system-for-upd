@@ -1,0 +1,75 @@
+import { useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import type { Job } from "@/api/contracts"
+import { artifactUrl, pageQuery } from "@/api/jobs"
+import { Button } from "@/components/ui/button"
+import { PageDetails } from "./PageDetails"
+
+const statusLabels = {
+  pending: "Ожидает",
+  processing: "Распознаётся",
+  ready: "Готово",
+  error: "Ошибка",
+}
+
+export function PageResults({ job }: { job?: Job }) {
+  const [selected, setSelected] = useState<number | null>(null)
+  const pages = job?.pages ?? []
+  const pageNumber = selected && pages.some((page) => page.number === selected && page.status === "ready")
+    ? selected : null
+  const details = useQuery(pageQuery(job?.id ?? "", pageNumber))
+
+  return (
+    <section aria-labelledby="results-title" className="results-section min-w-0">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h2 id="results-title" className="section-title">Результаты по страницам</h2>
+        {job && (job.result_available || job.report_available) && (
+          <div className="flex flex-wrap gap-2">
+            {job.result_available && <Button asChild size="sm">
+              <a href={artifactUrl(job.id, "result.json")} download>Скачать JSON</a>
+            </Button>}
+            {job.report_available && <Button asChild size="sm" variant="outline">
+              <a href={artifactUrl(job.id, "report.json")} download>Отчёт</a>
+            </Button>}
+          </div>
+        )}
+      </div>
+      <div className="results-list" aria-live="polite">
+        {pages.length === 0 && <p className="p-4 text-sm text-muted-foreground">
+          Список страниц появится после загрузки PDF.
+        </p>}
+        {pages.map((page) => (
+          <div key={page.number} className="result-entry">
+            <button type="button" className="result-row" disabled={page.status !== "ready"}
+              aria-expanded={page.status === "ready" ? pageNumber === page.number : undefined}
+              onClick={() => setSelected(pageNumber === page.number ? null : page.number)}>
+              <span className="page-index font-numeric">{String(page.number).padStart(2, "0")}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium">Страница {page.number}</span>
+                {page.line_count !== undefined && <span className="block text-xs text-muted-foreground">
+                  Позиций найдено: {page.line_count}
+                </span>}
+              </span>
+              <span className={`page-state page-state-${page.status}`}>
+                <span aria-hidden="true" />{statusLabels[page.status]}
+              </span>
+              {page.status === "ready" && <span className="row-expander" aria-hidden="true">
+                {pageNumber === page.number ? "−" : "+"}
+              </span>}
+            </button>
+            {pageNumber === page.number && (
+              <div>
+                {page.missing_numbers?.length ?
+                  <p className="page-warning">Пропущенные позиции: {page.missing_numbers.join(", ")}</p> :
+                  page.sequence_matches === false && <p className="page-warning">Проверьте порядок номеров позиций.</p>}
+                {details.data && <PageDetails result={details.data} />}
+                {details.isPending && <p className="page-details text-sm">Загружаем результат…</p>}
+                {details.isError && <p className="page-details text-sm text-destructive">{details.error.message}</p>}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
