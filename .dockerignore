@@ -1,13 +1,10 @@
 .git
 .env
 .env.*
-control-reference.local.json
 **/.env
 **/.env.*
 .venv
-.playwright-mcp
 **/__pycache__
 **/node_modules
 frontend/dist
 output
-**/*.[pP][dD][fF]
