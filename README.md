@@ -188,7 +188,7 @@ CLI и веб-сервер получают готовую функцию обр
 Тесты запускаются локально с подставными ответами OCR API.
 
 ```bash
-.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

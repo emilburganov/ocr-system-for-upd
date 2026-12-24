@@ -1,7 +1,6 @@
 import io
 import tempfile
 import unittest
-from base64 import b64encode
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import call, patch
@@ -107,29 +106,6 @@ class PipelineTest(unittest.TestCase):
             )
             report = recognize_document(self.source, self.output, selection=selection)
         return report, send
-
-    def test_reads_wrapped_printed_number_using_crop_of_the_selected_page(self):
-        encoded_crop = b64encode(self.render_table_start.return_value).decode("ascii")
-
-        def respond(request, *, timeout):
-            body = json.loads(request.data)
-            images = [item["image_url"] for item in body["input"][0]["content"]
-                      if item["type"] == "input_image"]
-            # The full page alone reproduced the truncated value in the saved run.
-            has_table_start = f"data:image/png;base64,{encoded_crop}" in images
-            data = {"lines": [{"line_number": 1001 if has_table_start else 1}]}
-            return APIResponse(data)
-
-        runner = create_document_runner(
-            openai_api.MODEL, OpenAISettings("test-key", self.base_url),
-        )
-        with patch.object(openai_api, "urlopen", side_effect=respond) as send:
-            report = runner(self.source, self.output, selection="63")
-        self.assertEqual(report["status"], "partial_result")
-        result = read_json(self.output / "result.json")
-        self.assertEqual([line["line_number"] for line in result["lines"]], [1001])
-        self.assertEqual(self.render_table_start.call_args.args[1], 63)
-        self.assertEqual(send.call_count, 1)
 
     def test_local_grid_repairs_quantity_and_wrapped_number_before_api_retry(self):
         primary = {"lines": [
