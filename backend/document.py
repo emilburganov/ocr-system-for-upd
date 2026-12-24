@@ -110,10 +110,14 @@ def signer_position_from_text(surname, text):
 
 def _fill_invoice_details(invoice):
     basis = invoice.get("transfer_info", {}).get("basis_document")
-    if basis and basis["number"] and re.fullmatch(
-        r"(?:№\s*)?(?:б\s*[/.-]?\s*н\.?|без\s+номера)", basis["number"].strip(), re.IGNORECASE,
-    ):
-        basis["number"] = None
+    if basis and basis["number"]:
+        no_number = r"(?:б\s*[/.-]?\s*н\.?|без\s+номера)"
+        marker = basis["number"].strip().removeprefix("№").strip()
+        if re.fullmatch(no_number, marker, re.IGNORECASE):
+            name = basis["name"]
+            if name and not re.search(rf"\b{no_number}(?!\w)", name, re.IGNORECASE):
+                basis["name"] = f"{name.rstrip()} {marker}"
+            basis["number"] = None
 
     signer = invoice.get("signer")
     if signer and signer["authority_type"] and re.match(
