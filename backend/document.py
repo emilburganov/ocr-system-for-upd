@@ -1,6 +1,7 @@
 """Document schemas, normalization and control-document checks."""
 
-from decimal import Decimal
+import re
+from decimal import ROUND_DOWN, Decimal
 
 from jsonschema import Draft7Validator, FormatChecker, ValidationError
 
@@ -15,6 +16,7 @@ TOTAL_COLUMNS = {
 
 
 FINAL_FIELDS = (*TOTAL_COLUMNS.values(), "transfer_info", "signer")
+CENT = Decimal("0.01")
 
 
 def object_schema(properties):
@@ -59,6 +61,18 @@ def normalize_and_validate(value, schema):
     return normalized
 
 
+def normalize_page(value, schema):
+    page = normalize_and_validate(value, schema)
+    _fill_invoice_details(page.get("invoice", {}))
+    for line in page["lines"]:
+        price, rate = line["price"], line["vat_rate"]
+        line["price_with_vat"] = None
+        if price is not None and type(rate) in (int, Decimal):
+            gross_price = Decimal(price) * (1 + Decimal(rate) / 100)
+            line["price_with_vat"] = gross_price.quantize(CENT, rounding=ROUND_DOWN)
+    return page
+
+
 def assemble_document(extracted_pages, schema):
     """Combine the extracted pages in PDF order, regardless of recognition order."""
     invoice = {}
@@ -69,7 +83,31 @@ def assemble_document(extracted_pages, schema):
             if invoice.get(name) is None:
                 invoice[name] = value
         lines.extend(extracted["lines"])
-    return normalize_and_validate({"invoice": invoice, "lines": lines}, schema)
+    document = normalize_and_validate({"invoice": invoice, "lines": lines}, schema)
+    totals = document["invoice"]
+    _fill_invoice_details(totals)
+    gross, vat = totals["total_amount"], totals["total_vat_amount"]
+    if totals["total_amount_without_vat"] is None and gross is not None and vat is not None:
+        totals["total_amount_without_vat"] = gross - vat
+    return document
+
+
+def _fill_invoice_details(invoice):
+    signer = invoice.get("signer")
+    if signer and signer["last_name"]:
+        surname = re.sub(r"\s+(?:[^\W\d_]\.\s*)+$", "", signer["last_name"]).strip()
+        signer["last_name"] = surname or None
+
+    shipping_document = invoice.get("shipping_document")
+    if shipping_document is not None and shipping_document["date"] is None:
+        shipping_document["date"] = invoice.get("invoice_date")
+
+    shipper = invoice.get("shipper")
+    if shipper is not None and shipper["same_as_vendor"] is True:
+        for field in ("name", "inn", "kpp", "address"):
+            vendor_value = invoice.get(f"vendor_{field}")
+            if vendor_value is not None:
+                shipper[field] = vendor_value
 
 
 def normalize_unreadable(value, validator):
@@ -79,6 +117,13 @@ def normalize_unreadable(value, validator):
         if value is not None and not isinstance(value, dict):
             return value
         fields = {} if value is None else value
+        rate = fields.get("vat_rate")
+        if "vat_rate" in schema["properties"] and isinstance(rate, str):
+            number = rate.strip().removesuffix("%").strip().replace(",", ".")
+            fields = {
+                **fields,
+                "vat_rate": Decimal(number) if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", number) else None,
+            }
         return {
             **fields,
             **{
@@ -194,14 +239,21 @@ def verify(result, pages, *, reference: ControlReference | None, page_count):
         for line in data["lines"]:
             arithmetic.extend(check_line(line, page))
     net, vat = invoice["total_amount_without_vat"], invoice["total_vat_amount"]
-    arithmetic.append(
-        check_amount(
+    printed_net = pages.get(page_count, {}).get("invoice", {}).get("total_amount_without_vat")
+    if net is not None and printed_net is None:
+        arithmetic.append({
+            "rule": "document_net_plus_vat",
+            "page": page_count,
+            "status": "not_checked",
+            "reason": "derived_net_total",
+        })
+    else:
+        arithmetic.append(check_amount(
             "document_net_plus_vat",
             net + vat if None not in (net, vat) else None,
             invoice["total_amount"],
             page=page_count,
-        )
-    )
+        ))
     for column, total in TOTAL_COLUMNS.items():
         amounts = [line[column] for line in result["lines"]]
         subtotal = (

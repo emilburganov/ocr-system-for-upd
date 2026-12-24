@@ -11,14 +11,14 @@ from .control_reference import reference_for_pdf
 from .document import (
     assemble_document,
     check_page_numbers,
-    normalize_and_validate,
+    normalize_page,
     page_schema,
     verify,
 )
 from .errors import PrototypeError
 from .page_selection import DEFAULT_SELECTION, resolve_pages
-from .pdf import pdf_page_count, render_page
-from .recovery import recover_first_page_tail
+from .pdf import pdf_page_count, render_page, render_table_start
+from .recovery import recheck_table_cells, recover_first_page_tail
 from .storage import write_json
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "result.schema.json"
@@ -57,8 +57,11 @@ def _read_pages(pdf, schema, reader, report, on_page, *, reference):
                     schema, page, report["document_page_count"]
                 )
                 image = render_page(pdf, page, work_directory)
-                extracted = reader.read(image, page, extraction_schema, page_report)
-                data = normalize_and_validate(extracted, extraction_schema)
+                table_start = render_table_start(pdf, page, work_directory, image)
+                extracted = reader.read(
+                    image, page, extraction_schema, page_report, table_start=table_start
+                )
+                data = normalize_page(extracted, extraction_schema)
                 if page == 1 and report["document_page_count"] > 1:
                     recover_first_page_tail(
                         pdf,
@@ -69,6 +72,10 @@ def _read_pages(pdf, schema, reader, report, on_page, *, reference):
                         page_report,
                         reader=reader,
                     )
+                recheck_table_cells(
+                    pdf, work_directory, image, schema, data, page_report,
+                    reader=reader, page_count=report["document_page_count"],
+                )
                 extracted_pages[page] = data
                 page_report.update(status="processed", line_count=len(data["lines"]))
                 if on_page:

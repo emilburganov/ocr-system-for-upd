@@ -119,7 +119,7 @@
           "$ref": "#/definitions/text"
         },
         "vat_rate": {
-          "$ref": "#/definitions/numberOrText"
+          "$ref": "#/definitions/decimal"
         },
         "delivery_condition": {
           "$ref": "#/definitions/text"
@@ -347,7 +347,7 @@
             "$ref": "#/definitions/decimal"
           },
           "vat_rate": {
-            "$ref": "#/definitions/numberOrText"
+            "$ref": "#/definitions/decimal"
           },
           "excise": {
             "$ref": "#/definitions/numberOrText"

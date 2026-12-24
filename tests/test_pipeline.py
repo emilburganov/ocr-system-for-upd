@@ -1,9 +1,10 @@
 import io
 import tempfile
 import unittest
+from base64 import b64encode
 from decimal import Decimal
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 from urllib.error import HTTPError
 
 import simplejson as json
@@ -56,7 +57,7 @@ class PipelineTest(unittest.TestCase):
         }
         self.last_page = {
             "invoice": {
-                "signer": {"first_name": " ", "last_name": "Тестов"},
+                "signer": {"first_name": " ", "last_name": "Тестов-Петров Ф. И."},
                 "transfer_info": {"transfer_date": "2025-02-31"},
                 "total_amount_without_vat": Decimal("100.00"),
                 "total_vat_amount": Decimal("20.00"),
@@ -76,10 +77,17 @@ class PipelineTest(unittest.TestCase):
             line_numbers={1: list(range(1, 13)), 2: list(range(13, 31)), 63: [1001]},
         ))
         tail_renderer = patch("backend.recovery.render_first_page_table_tail", return_value=b"crop")
+        table_start_renderer = patch.object(pipeline, "render_table_start")
         count.start()
         reference.start()
         tail_renderer.start()
         self.render_page = renderer.start()
+        self.render_table_start = table_start_renderer.start()
+        self.render_table_start.return_value = b"table start crop"
+        self.addCleanup(table_start_renderer.stop)
+        ocr_reader = patch("backend.recognition.read_text_hint", return_value=None)
+        self.read_ocr = ocr_reader.start()
+        self.addCleanup(ocr_reader.stop)
         self.addCleanup(count.stop)
         self.addCleanup(reference.stop)
         self.addCleanup(tail_renderer.stop)
@@ -92,6 +100,173 @@ class PipelineTest(unittest.TestCase):
             )
             report = recognize_document(self.source, self.output, selection=selection)
         return report, send
+
+    def test_reads_wrapped_printed_number_using_crop_of_the_selected_page(self):
+        encoded_crop = b64encode(self.render_table_start.return_value).decode("ascii")
+
+        def respond(request, *, timeout):
+            body = json.loads(request.data)
+            images = [item["image_url"] for item in body["input"][0]["content"]
+                      if item["type"] == "input_image"]
+            # The full page alone reproduced the truncated value in the saved run.
+            has_table_start = f"data:image/png;base64,{encoded_crop}" in images
+            data = {"lines": [{"line_number": 1001 if has_table_start else 1}]}
+            return APIResponse(data)
+
+        runner = create_document_runner(
+            openai_api.MODEL, OpenAISettings("test-key", self.base_url),
+        )
+        with patch.object(openai_api, "urlopen", side_effect=respond) as send:
+            report = runner(self.source, self.output, selection="63")
+        self.assertEqual(report["status"], "partial_result")
+        result = read_json(self.output / "result.json")
+        self.assertEqual([line["line_number"] for line in result["lines"]], [1001])
+        self.assertEqual(self.render_table_start.call_args.args[1], 63)
+        self.assertEqual(send.call_count, 1)
+
+    @patch("backend.recovery.render_table_check", return_value=b"enlarged table")
+    def test_rechecks_wrapped_number_on_sparse_last_page(self, render):
+        primary = {"lines": [{"line_number": 1, "description": "Товар"}]}
+        retry = {"lines": [{"line_number": 1001}]}
+        report, send = self.run_pipeline(APIResponse(primary), APIResponse(retry), selection="63")
+        self.assertEqual(send.call_count, 2)
+        self.assertEqual(render.call_args.args[1], 63)
+        self.assertTrue(render.call_args.kwargs["number_only"])
+        self.assertEqual(report["pages"][0]["retries"][0]["status"], "processed")
+        self.assertEqual(read_json(self.output / "result.json")["lines"][0]["line_number"], 1001)
+
+    @patch("backend.recovery.render_table_check", return_value=b"enlarged table")
+    def test_rechecks_quantity_in_current_page_and_matches_by_line_number(self, render):
+        primary = {"lines": [
+            {"line_number": number, "quantity": 796, "unit_okei_code": "796"}
+            for number in (31, 32, 33)
+        ]}
+        retry = {"lines": [
+            {"line_number": 33, "quantity": None},
+            {"line_number": 31, "quantity": 2},
+            {"line_number": 32, "quantity": 5},
+        ]}
+        report, send = self.run_pipeline(APIResponse(primary), APIResponse(retry), selection="3")
+        self.assertEqual(send.call_count, 2)
+        self.assertEqual(render.call_args.args[1], 3)
+        self.assertFalse(render.call_args.kwargs["number_only"])
+        self.assertEqual(report["pages"][0]["retries"][0]["status"], "processed")
+        lines = read_json(self.output / "result.json")["lines"]
+        self.assertEqual([line["quantity"] for line in lines], [2, 5, None])
+        self.assertEqual([line["unit_okei_code"] for line in lines], ["796"] * 3)
+
+    def test_unit_price_with_vat_is_truncated_in_streamed_page_and_export(self):
+        price = Decimal("10.833")
+        primary = {"invoice": {"vat_rate": "10,5 %"}, "lines": [
+            {"line_number": 1, "price": price, "vat_rate": "20%", "price_with_vat": 999},
+            {"line_number": 2, "price": price, "vat_rate": 0},
+            {"line_number": 3, "price": price, "vat_rate": "Без НДС"},
+            {"line_number": 4, "vat_rate": 20},
+            {"line_number": 5, "price": price},
+        ]}
+        tail = {"lines": [
+            {"line_number": 6, "price": -price, "vat_rate": 20, "description": "Возврат"},
+        ]}
+        expected = [Decimal("12.99"), Decimal("10.83"), None, None, None, Decimal("-12.99")]
+        runner = create_document_runner(
+            openai_api.MODEL, OpenAISettings("test-key", self.base_url),
+        )
+        streamed = []
+
+        def capture_page(page, data, check):
+            if data is not None:
+                streamed.extend(line["price_with_vat"] for line in data["lines"])
+
+        with patch.object(openai_api, "urlopen", side_effect=[APIResponse(primary), APIResponse(tail)]):
+            report = runner(self.source, self.output, selection="first", on_page=capture_page)
+
+        self.assertEqual(report["status"], "partial_result")
+        self.assertEqual(streamed, expected)
+        result = read_json(self.output / "result.json")
+        self.assertEqual([line["price_with_vat"] for line in result["lines"]], expected)
+        self.assertEqual(result["invoice"]["vat_rate"], Decimal("10.5"))
+        self.assertEqual([line["vat_rate"] for line in result["lines"]], [20, 0, None, 20, None, 20])
+
+    def test_invoice_defaults_appear_in_streamed_page_and_export(self):
+        data = {"invoice": {
+            "invoice_date": "2025-03-04",
+            "vendor_name": "Продавец ДЕМО",
+            "vendor_inn": "0000000000",
+            "vendor_address": "Адрес продавца",
+            "shipper": {"same_as_vendor": True, "name": "Ошибка OCR", "kpp": "000000000"},
+        }, "lines": []}
+        runner = create_document_runner(
+            openai_api.MODEL, OpenAISettings("test-key", self.base_url),
+        )
+        streamed = []
+
+        def capture_page(page, data, check):
+            if data is not None:
+                streamed.append(data["invoice"])
+
+        with patch.object(pipeline, "pdf_page_count", return_value=1), patch.object(
+            openai_api, "urlopen", return_value=APIResponse(data)
+        ):
+            report = runner(self.source, self.output, selection="first", on_page=capture_page)
+
+        self.assertEqual(report["status"], "complete_result")
+        exported = read_json(self.output / "result.json")["invoice"]
+        for invoice in (streamed[0], exported):
+            self.assertEqual(invoice["shipping_document"]["date"], "2025-03-04")
+            self.assertEqual(invoice["shipper"], {
+                "same_as_vendor": True, "name": "Продавец ДЕМО", "inn": "0000000000",
+                "kpp": "000000000", "address": "Адрес продавца",
+            })
+
+    def test_explicit_shipping_date_and_distinct_shipper_are_preserved(self):
+        data = {"invoice": {
+            "invoice_date": "2025-03-04",
+            "shipping_document": {"date": "2025-03-06"},
+            "vendor_name": "Продавец ДЕМО",
+            "vendor_inn": "0000000000",
+            "shipper": {"same_as_vendor": False, "name": "Другой грузоотправитель"},
+        }, "lines": []}
+        with patch.object(pipeline, "pdf_page_count", return_value=1):
+            report, _ = self.run_pipeline(APIResponse(data), selection="first")
+
+        self.assertEqual(report["status"], "complete_result")
+        invoice = read_json(self.output / "result.json")["invoice"]
+        self.assertEqual(invoice["shipping_document"]["date"], "2025-03-06")
+        self.assertEqual(invoice["shipper"]["name"], "Другой грузоотправитель")
+        self.assertIsNone(invoice["shipper"]["inn"])
+
+    def test_local_ocr_supplies_separate_hints_for_page_and_crop(self):
+        hints = ["Накладная ДЕМО-42", "1 Товар"]
+        self.read_ocr.side_effect = hints
+        report, send = self.run_pipeline(
+            APIResponse(self.first_page), APIResponse({"lines": []}), selection="first"
+        )
+        page = report["pages"][0]
+        self.assertEqual(page["local_ocr"], "included")
+        self.assertEqual(page["retries"][0]["local_ocr"], "included")
+        self.assertEqual(self.read_ocr.call_args_list, [call(b"mock page image"), call(b"crop")])
+        self.assertEqual(send.call_count, len(hints))
+        for request, hint in zip(send.call_args_list, hints):
+            body = json.loads(request.args[0].data)
+            content = body["input"][0]["content"]
+            self.assertEqual(content[1]["type"], "input_image")
+            self.assertIn(hint, content[-1]["text"])
+            self.assertIn("сверяй с изображением", body["instructions"])
+
+    def test_empty_or_unavailable_local_ocr_keeps_image_extraction(self):
+        self.read_ocr.side_effect = [None, ""]
+        report, send = self.run_pipeline(
+            APIResponse(self.first_page), APIResponse({"lines": []}), selection="first"
+        )
+        self.assertEqual(report["status"], "partial_result")
+        page = report["pages"][0]
+        self.assertEqual(page["local_ocr"], "unavailable")
+        self.assertEqual(page["retries"][0]["local_ocr"], "empty")
+        for request, image_count in zip(send.call_args_list, (2, 1)):
+            body = json.loads(request.args[0].data)
+            content_types = [part["type"] for part in body["input"][0]["content"]]
+            self.assertEqual(content_types, ["input_text", "input_image"] * image_count)
+            self.assertEqual(body["instructions"], openai_api.INSTRUCTIONS)
 
     def test_partial_run_keeps_readable_values_and_reports_missing_rows(self):
         report, send = self.run_pipeline(*map(APIResponse, (
@@ -111,6 +286,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(result["lines"][-1]["line_number"], 1001)
         self.assertIsNone(result["lines"][-1]["description"])
         self.assertIsNone(result["invoice"]["signer"]["first_name"])
+        self.assertEqual(result["invoice"]["signer"]["last_name"], "Тестов-Петров")
         self.assertIsNone(result["invoice"]["transfer_info"]["transfer_date"])
         first_check = report["line_number_checks"][0]
         self.assertEqual(first_check["status"], "difference")
@@ -209,7 +385,10 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual([line["line_number"] for line in document["lines"]], [1])
 
     def test_only_last_page_without_rows_produces_valid_json(self):
-        last = {"invoice": {"total_amount": Decimal("12.34")}, "lines": []}
+        last = {
+            "invoice": {"total_amount": Decimal("12.34"), "invoice_date": "2025-03-04"},
+            "lines": [],
+        }
         report, send = self.run_pipeline(APIResponse(last), selection="last")
         self.assertEqual(report["selected_pages"], [63])
         self.assertEqual(report["status"], "partial_result")
@@ -218,7 +397,19 @@ class PipelineTest(unittest.TestCase):
         document = read_json(self.output / "result.json")
         self.assertEqual(document["lines"], [])
         self.assertEqual(document["invoice"]["total_amount"], Decimal("12.34"))
+        self.assertEqual(document["invoice"]["shipping_document"]["date"], "2025-03-04")
         self.assertIsNone(document["invoice"]["vendor_name"])
+
+    def test_missing_net_total_is_calculated_from_gross_and_vat(self):
+        data = {"invoice": {
+            "total_amount": Decimal("100.20"),
+            "total_vat_amount": Decimal("20.75"),
+        }, "lines": []}
+        report, _ = self.run_pipeline(APIResponse(data), selection="last")
+        invoice = read_json(self.output / "result.json")["invoice"]
+        self.assertEqual(invoice["total_amount_without_vat"], Decimal("79.45"))
+        check = next(c for c in report["arithmetic_checks"] if c["rule"] == "document_net_plus_vat")
+        self.assertEqual(check["reason"], "derived_net_total")
 
     def test_intermediate_pages_never_request_the_first_or_last(self):
         with patch.object(pipeline, "pdf_page_count", return_value=4), patch.object(

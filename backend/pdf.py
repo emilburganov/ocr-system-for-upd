@@ -50,37 +50,59 @@ def render_page(pdf, page, directory):
 
 def render_first_page_table_tail(pdf, directory, full_page_image):
     """Render the bottom quarter using the dimensions of the full-page PNG."""
-    if len(full_page_image) < 24 or not full_page_image.startswith(
-        b"\x89PNG\r\n\x1a\n"
-    ):
-        raise PrototypeError(
-            "Не удалось определить размеры изображения первой страницы."
-        )
-    width, height = unpack_from(">II", full_page_image, 16)
+    width, height = _scaled_page_size(full_page_image, 3200)
+    top = height * 3 // 4
+    return _render_crop(pdf, 1, directory / "page-1-table-tail", 3200, top, width, height - top)
+
+
+def render_table_start(pdf, page, directory, full_page_image):
+    """Enlarge the left edge so narrow number cells and row borders are visible."""
+    width, height = _scaled_page_size(full_page_image, 4200)
+    return _render_crop(
+        pdf, page, directory / f"page-{page}-table-start", 4200, 0, max(1, width // 4), height
+    )
+
+
+def render_table_check(pdf, page, directory, full_page_image, *, number_only):
+    width, height = _scaled_page_size(full_page_image, 5000)
+    if number_only:
+        width = width * 2 // 5
+    else:
+        width = width * 2 // 3
+    return _render_crop(
+        pdf, page, directory / f"page-{page}-table-check", 5000, 0, max(1, width), max(1, height)
+    )
+
+
+def _scaled_page_size(image, scale):
+    if len(image) < 24 or not image.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise PrototypeError("Не удалось определить размеры изображения страницы.")
+    width, height = unpack_from(">II", image, 16)
     longest = max(width, height)
     if not width or not height:
-        raise PrototypeError("Некорректные размеры первой страницы.")
-    scaled_width = (width * 3200 + longest - 1) // longest
-    scaled_height = (height * 3200 + longest - 1) // longest
-    top = scaled_height * 3 // 4
-    prefix = directory / "page-1-table-tail"
+        raise PrototypeError("Некорректные размеры изображения страницы.")
+    return ((width * scale + longest - 1) // longest,
+            (height * scale + longest - 1) // longest)
+
+
+def _render_crop(pdf, page, prefix, scale, top, width, height):
     run_poppler(
         "pdftoppm",
         "-f",
-        "1",
+        str(page),
         "-l",
-        "1",
+        str(page),
         "-singlefile",
         "-scale-to",
-        "3200",
+        str(scale),
         "-x",
         "0",
         "-y",
         str(top),
         "-W",
-        str(scaled_width),
+        str(width),
         "-H",
-        str(scaled_height - top),
+        str(height),
         "-png",
         str(pdf),
         str(prefix),
