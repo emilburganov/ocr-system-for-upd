@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 import simplejson as json
 from PIL import Image
 
+from .concurrency import PageConcurrency
 from .errors import PrototypeError, TemporaryAPIError
 
 MODEL = "gpt-4.1-mini"
@@ -121,12 +122,13 @@ def responses_url(base_url):
 class OpenAIPageReader:
     """Read page images and collect token usage for the document run."""
 
-    def __init__(self, *, model, key, endpoint, usage_records, on_wait=None):
+    def __init__(self, *, model, key, endpoint, usage_records, on_wait=None, concurrency=None):
         self.model = model
         self._key = key
         self.endpoint = endpoint
         self._usage_records = usage_records
         self._on_wait = on_wait
+        self._concurrency = concurrency or PageConcurrency(1)
         self._image_cache = local()
         self._usage_lock = Lock()
 
@@ -143,8 +145,14 @@ class OpenAIPageReader:
         delays = (2, 4, 8, 16)
         for attempt in range(len(delays) + 1):
             try:
-                with urlopen(request, timeout=120) as response:
-                    return json.loads(response.read())
+                with self._concurrency.request_slot():
+                    try:
+                        with urlopen(request, timeout=120) as response:
+                            return json.loads(response.read())
+                    except HTTPError as error:
+                        if error.code in {429, 503}:
+                            self._concurrency.reduce()
+                        raise
             except HTTPError as error:
                 if error.code not in {429, 502, 503, 504}:
                     raise PrototypeError(self._http_error_message(error)) from error

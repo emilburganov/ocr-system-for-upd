@@ -9,6 +9,7 @@ export const jobSchema = z.object({
   cancel_requested: z.boolean().default(false),
   waiting_for_api: z.boolean().default(false),
   queued_restart_page: z.number().optional(),
+  effective_workers: z.number().int().optional(),
   current_page: z.number().nullable(),
   pages: z.array(z.object({
     number: z.number(),

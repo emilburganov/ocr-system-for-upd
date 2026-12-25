@@ -5,6 +5,7 @@ from pathlib import Path
 
 import simplejson as json
 
+from .concurrency import PageConcurrency
 from .document import assemble_document
 from .errors import PrototypeError
 from .page_selection import DEFAULT_SELECTION, resolve_pages
@@ -25,7 +26,7 @@ def summarize_usage(records):
     }
 
 
-def _recognize_pages(document, pages, *, prepare_page, recognize_page, on_page, workers):
+def _recognize_pages(document, pages, *, prepare_page, recognize_page, on_page, concurrency):
     def prepare(number):
         if on_page:
             on_page(number, None)
@@ -37,7 +38,8 @@ def _recognize_pages(document, pages, *, prepare_page, recognize_page, on_page, 
             on_page(number, data)
         return data
 
-    if workers == 1 or len(pages) <= 1:
+    workers = min(concurrency.limit, len(pages))
+    if workers <= 1:
         return {number: recognize(prepare(number), number) for number in pages}
 
     results = {}
@@ -45,21 +47,21 @@ def _recognize_pages(document, pages, *, prepare_page, recognize_page, on_page, 
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="upd-page") as executor:
         pending = {}
 
-        def submit_next():
-            number = next(remaining, None)
-            if number is not None:
-                pending[executor.submit(recognize, prepare(number), number)] = number
+        while True:
+            while len(pending) < concurrency.limit:
+                number = next(remaining, None)
+                if number is None:
+                    break
+                prepared = prepare(number)
+                pending[executor.submit(recognize, prepared, number)] = number
 
-        for _ in range(workers):
-            submit_next()
+            if not pending:
+                break
 
-        while pending:
             finished, _ = wait(pending, return_when=FIRST_COMPLETED)
             for future in finished:
                 number = pending.pop(future)
                 results[number] = future.result()
-            for _ in finished:
-                submit_next()
 
     return results
 
@@ -67,7 +69,7 @@ def _recognize_pages(document, pages, *, prepare_page, recognize_page, on_page, 
 def run(
     pdf, output, *, open_document, prepare_page, recognize_page, create_reader,
     selection=DEFAULT_SELECTION,
-    on_page=None, on_plan=None, on_wait=None, only_page=None, workers=1,
+    on_page=None, on_plan=None, on_wait=None, only_page=None, workers=1, worker_limit=None, on_limit=None,
 ):
     records = []
     previous_usage = {}
@@ -83,7 +85,10 @@ def run(
             if on_plan:
                 extracted = on_plan(selected_pages, page_count)
 
-            reader = create_reader(records, on_wait=on_wait)
+            concurrency = PageConcurrency(worker_limit or workers, on_change=on_limit)
+            if on_limit:
+                on_limit(concurrency.limit)
+            reader = create_reader(records, on_wait=on_wait, concurrency=concurrency)
             schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
             pending_pages = [
@@ -94,7 +99,7 @@ def run(
                 document, pending_pages,
                 prepare_page=prepare_page,
                 recognize_page=lambda prepared, page: recognize_page(prepared, page, schema, reader),
-                on_page=on_page, workers=workers,
+                on_page=on_page, concurrency=concurrency,
             ))
         if len(extracted) == len(selected_pages):
             write_json(output / "result.json", assemble_document(extracted, schema))

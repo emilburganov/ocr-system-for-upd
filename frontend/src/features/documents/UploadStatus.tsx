@@ -45,6 +45,8 @@ export function UploadStatus({ job, file, sent, waiting, error, onRetry, onResum
         </div>
         <span className="font-numeric text-lg font-semibold">{percent}%</span>
       </div>
+      {job?.status === "processing" && job.effective_workers !== undefined &&
+        <p className="mt-2 text-xs text-muted-foreground">Текущий лимит страниц: {job.effective_workers}</p>}
       <ProgressBar value={percent} label="Прогресс загрузки PDF" className="mt-5" />
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs text-muted-foreground font-numeric">

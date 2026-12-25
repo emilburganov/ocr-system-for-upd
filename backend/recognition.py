@@ -3,6 +3,7 @@
 from functools import partial
 from os import getenv
 
+from .concurrency import MAX_PAGE_WORKERS
 from .config import OpenAISettings
 from .document import normalize_page
 from .errors import PrototypeError
@@ -35,7 +36,7 @@ def recognize_page(prepared, page, schema, reader):
 def create_document_runner(model: str, settings: OpenAISettings):
     """Build the document runner for the web server."""
 
-    def create_reader(usage_records, *, on_wait=None):
+    def create_reader(usage_records, *, on_wait=None, concurrency):
         if not settings.key:
             raise PrototypeError("Укажите OPENAI_API_KEY в файле .env или в окружении.")
         return OpenAIPageReader(
@@ -44,14 +45,15 @@ def create_document_runner(model: str, settings: OpenAISettings):
             endpoint=responses_url(settings.base_url),
             usage_records=usage_records,
             on_wait=on_wait,
+            concurrency=concurrency,
         )
 
     try:
         workers = int(getenv("UPD_PAGE_WORKERS", "2"))
-        if not 1 <= workers <= 4:
+        if not 1 <= workers <= MAX_PAGE_WORKERS:
             raise ValueError
     except ValueError as error:
-        raise PrototypeError("Укажите UPD_PAGE_WORKERS от 1 до 4.") from error
+        raise PrototypeError(f"Укажите UPD_PAGE_WORKERS от 1 до {MAX_PAGE_WORKERS}.") from error
 
     return partial(
         run, open_document=open_pdf, prepare_page=prepare_page, recognize_page=recognize_page,

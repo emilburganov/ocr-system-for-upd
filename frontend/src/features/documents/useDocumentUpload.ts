@@ -51,8 +51,8 @@ export function useDocumentUpload(initialJob: string | null) {
   const error = transferError ?? (missingLocalFile && !waitingForConnection
     ? "Файл больше не доступен в браузере. Выберите PDF заново." : undefined)
 
-  async function start(file: File, selection: string) {
-    const newJobId = await savePendingFile(file, selection)
+  async function start(file: File, selection: string, workers?: number) {
+    const newJobId = await savePendingFile(file, selection, workers)
     client.setQueryData(pendingFileKey(newJobId), { name: file.name, size: file.size })
     setJobId(newJobId)
     upload.mutate(newJobId)

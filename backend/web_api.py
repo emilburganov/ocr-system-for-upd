@@ -24,6 +24,7 @@ class UploadRequest(BaseModel):
     name: StrictStr
     size: StrictInt
     selection: StrictStr = DEFAULT_SELECTION
+    workers: StrictInt | None = None
 
 
 def get_jobs(request: Request) -> JobStore:
@@ -86,7 +87,7 @@ async def create_upload(job_id: JobId, request: Request, jobs: Jobs):
             400, "Укажите имя, размер PDF и корректный выбор страниц."
         ) from error
     return await run_in_threadpool(
-        jobs.create, job_id, upload.name, upload.size, upload.selection
+        jobs.create, job_id, upload.name, upload.size, upload.selection, upload.workers
     )
 
 

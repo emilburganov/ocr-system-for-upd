@@ -10,6 +10,7 @@ from typing import Literal
 
 import simplejson as json
 
+from .concurrency import MAX_PAGE_WORKERS
 from .errors import PrototypeError, RecognitionCancelled
 from .page_selection import DEFAULT_SELECTION, selection_tokens
 from .storage import write_json
@@ -70,7 +71,7 @@ class JobStore:
         path = self.root / job["id"] / "document.pdf"
         return {**job, "received": path.stat().st_size if path.exists() else 0}
 
-    def create(self, job_id, name, size, selection=DEFAULT_SELECTION):
+    def create(self, job_id, name, size, selection=DEFAULT_SELECTION, workers=None):
         if (
             not isinstance(name, str)
             or not name.lower().endswith(".pdf")
@@ -79,6 +80,8 @@ class JobStore:
             raise JobError("invalid_request", "Выберите PDF-файл.")
         if type(size) is not int or not 0 < size <= MAX_FILE_SIZE:
             raise JobError("invalid_request", "Допустимый размер файла — до 150 МБ.")
+        if workers is not None and (type(workers) is not int or not 1 <= workers <= MAX_PAGE_WORKERS):
+            raise JobError("invalid_request", f"Выберите от 1 до {MAX_PAGE_WORKERS} потоков.")
         try:
             selection, _ = selection_tokens(selection)
         except PrototypeError as error:
@@ -92,6 +95,7 @@ class JobStore:
                     job["name"] != name
                     or job["size"] != size
                     or job.get("selection", DEFAULT_SELECTION) != selection
+                    or job.get("requested_workers") != workers
                 ):
                     raise JobError(
                         "conflict",
@@ -107,6 +111,7 @@ class JobStore:
                 "waiting_for_api": False,
                 "pages": [],
                 "selection": selection,
+                "requested_workers": workers,
                 "result_available": False,
                 "report_available": False,
                 "error": None,
@@ -220,6 +225,8 @@ class JobStore:
                 directory,
                 selection=job.get("selection", DEFAULT_SELECTION),
                 only_page=job.get("only_page"),
+                worker_limit=job.get("effective_workers") or job.get("requested_workers"),
+                on_limit=partial(self._record_worker_limit, job_id),
                 on_page=partial(self._record_page, job_id),
                 on_plan=partial(self._record_plan, job_id),
                 on_wait=partial(self._record_wait, job_id),
@@ -261,6 +268,12 @@ class JobStore:
             job.update(document_page_count=page_count, pages=planned)
             self._write(job)
             return saved
+
+    def _record_worker_limit(self, job_id, limit):
+        with self.lock:
+            job = self._read(job_id)
+            job["effective_workers"] = limit
+            self._write(job)
 
     def _record_wait(self, job_id, waiting):
         with self.lock:

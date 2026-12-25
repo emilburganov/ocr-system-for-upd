@@ -11,6 +11,7 @@ from urllib.error import HTTPError
 
 import simplejson as json
 
+from backend.concurrency import PageConcurrency
 from backend.errors import TemporaryAPIError
 from backend.openai_api import OpenAIPageReader
 from backend.pipeline import run
@@ -49,6 +50,55 @@ class ResumeTest(unittest.TestCase):
         self.assertEqual(send.call_count, 5)
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 4, 8, 16])
         self.assertEqual(waiting, [True, False] * 4)
+
+    def test_429_and_503_reduce_parallelism_but_502_does_not(self):
+        changes = []
+        concurrency = PageConcurrency(8, on_change=changes.append)
+        reader = OpenAIPageReader(
+            model="test", key="test", endpoint="https://example.test",
+            usage_records=[], concurrency=concurrency,
+        )
+        with (
+            patch("backend.openai_api.urlopen", side_effect=[
+                unavailable(status) for status in (429, 502, 503, 429, 503)
+            ]),
+            patch("backend.openai_api.sleep"),
+        ):
+            with self.assertRaises(TemporaryAPIError):
+                reader._send(object())
+
+        self.assertEqual(changes, [4, 2, 1])
+        self.assertEqual(concurrency.limit, 1)
+
+    def test_resumed_job_keeps_the_reduced_parallelism(self):
+        observed = []
+
+        def create_reader(_records, *, concurrency, **_kwargs):
+            observed.append(concurrency.limit)
+            if len(observed) == 1:
+                concurrency.reduce()
+                raise TemporaryAPIError("HTTP 503")
+
+        with TemporaryDirectory() as directory:
+            store = JobStore(
+                directory,
+                document_runner(lambda _document, _page, *_args: {"lines": []}, create_reader),
+            )
+            try:
+                job_id = "e" * 32
+                pdf = b"%PDF-"
+                store.create(job_id, "test.pdf", len(pdf), "all", 8)
+                store.append(job_id, 0, pdf)
+                store.start(job_id)
+                store.executor.submit(lambda: None).result()
+                store.resume(job_id)
+                store.executor.submit(lambda: None).result()
+
+                self.assertEqual(observed, [8, 4])
+                self.assertEqual(store.get(job_id)["status"], "complete")
+                self.assertEqual(store.get(job_id)["effective_workers"], 4)
+            finally:
+                store.close()
 
     def test_resumes_saved_job_and_builds_one_result(self):
         def read_page(_pdf, page, *_args):

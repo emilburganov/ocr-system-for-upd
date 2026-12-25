@@ -47,9 +47,9 @@ export function uploadOptions(client: QueryClient) {
     mutationFn: async (id: string) => {
       const pending = await pendingFile(id)
       if (!pending) return
-      const { file, selection } = pending
+      const { file, selection, workers } = pending
       const url = jobUrl(id)
-      let job = await requestJson(url, jobSchema, jsonPost({ name: file.name, size: file.size, selection }))
+      let job = await requestJson(url, jobSchema, jsonPost({ name: file.name, size: file.size, selection, workers }))
       const update = () => {
         client.setQueryData(jobQuery(id).queryKey, job)
         client.setQueryData(progressKey(id), job.received)

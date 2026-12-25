@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils"
 const formSchema = z.object({
   mode: z.enum(["all", "custom"]),
   pages: z.string().trim().max(3000),
+  workers: z.enum(["default", "1", "2", "4", "8", "16"]),
   file: z.instanceof(File, { error: "Выберите PDF-файл." })
     .refine((file) => /\.pdf$/i.test(file.name), "Выберите файл в формате PDF.")
     .refine((file) => file.size > 0 && file.size <= MAX_FILE_SIZE, "Размер PDF должен быть от 1 байта до 150 МБ."),
@@ -18,12 +19,12 @@ const formSchema = z.object({
   { path: ["pages"], message: "Укажите номера и диапазоны через запятую, например 5,2,7-9." },
 )
 
-export function FileDropForm({ onFile }: { onFile: (file: File, selection: string) => Promise<void> }) {
+export function FileDropForm({ onFile }: { onFile: (file: File, selection: string, workers?: number) => Promise<void> }) {
   const chooser = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
-    defaultValues: { mode: "all", pages: "" },
+    defaultValues: { mode: "all", pages: "", workers: "default" },
   })
   const mode = useWatch({ control: form.control, name: "mode" })
   const { errors, isSubmitting } = form.formState
@@ -33,7 +34,11 @@ export function FileDropForm({ onFile }: { onFile: (file: File, selection: strin
     form.setValue("file", file)
     void form.handleSubmit(async (values) => {
       try {
-        await onFile(values.file, values.mode === "custom" ? values.pages : values.mode)
+        await onFile(
+          values.file,
+          values.mode === "custom" ? values.pages : values.mode,
+          values.workers === "default" ? undefined : Number(values.workers),
+        )
       } catch (error) {
         form.setError("file", { message: error instanceof Error ? error.message : "Не удалось подготовить файл." })
       }
@@ -49,6 +54,14 @@ export function FileDropForm({ onFile }: { onFile: (file: File, selection: strin
             <option value="all">Все страницы</option>
             <option value="custom">Выбранные страницы</option>
           </select>
+        </label>
+        <label className="grid gap-1 text-sm font-medium">
+          Параллельных страниц
+          <select {...form.register("workers")} className="h-10 rounded-md border bg-white px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring">
+            <option value="default">По умолчанию</option>
+            {[1, 2, 4, 8, 16].map((count) => <option key={count} value={count}>{count}</option>)}
+          </select>
+          <span className="text-xs font-normal text-muted-foreground">При перегрузке лимит снижается автоматически.</span>
         </label>
         {mode === "custom" && <label className="grid gap-1 text-sm font-medium">
           Страницы в порядке обработки

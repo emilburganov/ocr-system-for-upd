@@ -4,7 +4,11 @@ export const MAX_FILE_SIZE = 150 * 1024 * 1024
 const ACTIVE_KEY = "upd-ocr.active"
 const STORE = "uploads"
 const idSchema = z.string().regex(/^[a-f0-9]{32}$/)
-const pendingSchema = z.object({ file: z.instanceof(File), selection: z.string() })
+const pendingSchema = z.object({
+  file: z.instanceof(File),
+  selection: z.string(),
+  workers: z.number().int().min(1).max(16).optional(),
+})
 
 function openFiles(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -45,10 +49,10 @@ export function clearActiveJob() {
   localStorage.removeItem(ACTIVE_KEY)
 }
 
-export async function savePendingFile(file: File, selection: string) {
+export async function savePendingFile(file: File, selection: string, workers?: number) {
   const id = crypto.randomUUID().replaceAll("-", "")
   try {
-    await fileTransaction("readwrite", (store) => store.put({ file, selection }, id))
+    await fileTransaction("readwrite", (store) => store.put({ file, selection, workers }, id))
     localStorage.setItem(ACTIVE_KEY, id)
   } catch {
     await deletePendingFile(id).catch(() => undefined)
@@ -59,7 +63,7 @@ export async function savePendingFile(file: File, selection: string) {
 
 export async function pendingFile(id: string) {
   const value: unknown = await fileTransaction("readonly", (store) => store.get(id))
-  if (value instanceof File) return { file: value, selection: "sample" }
+  if (value instanceof File) return { file: value, selection: "sample", workers: undefined }
   const parsed = pendingSchema.safeParse(value)
   return parsed.success ? parsed.data : null
 }
