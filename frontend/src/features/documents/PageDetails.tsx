@@ -1,7 +1,19 @@
+import { PageSources } from "./PageSources"
 import type { PageResult } from "@/api/contracts"
 import { formatValue } from "@/lib/format"
 
-export function PageDetails({ result }: { result: PageResult }) {
+const reviewLabels = {
+  line_number: "номер позиции",
+  quantity: "количество",
+  unit_okei_code: "код ОКЕИ",
+  price: "цена без НДС",
+  sum_price: "сумма без НДС",
+  vat_rate: "ставка НДС",
+  vat_amount: "сумма НДС",
+  sum_price_with_vat: "сумма с НДС",
+}
+
+export function PageDetails({ result, jobId }: { result: PageResult; jobId: string }) {
   const invoice = result.invoice
   const fields = [
     ["Номер УПД", invoice?.number],
@@ -33,6 +45,21 @@ export function PageDetails({ result }: { result: PageResult }) {
           </table>
         </div>
       ) : <p className="text-sm text-muted-foreground">Товарные позиции не распознаны.</p>}
+      {result.review_fields.length > 0 && (
+        <details className="mt-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" open>
+          <summary className="cursor-pointer font-semibold">Требуют проверки ({result.review_fields.length})</summary>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            {result.review_fields.map((item) => (
+              <li key={`${item.row}-${item.field}`}>
+                Строка {item.row}, {reviewLabels[item.field]} — {
+                  item.reason === "cell_not_located" ? "границы ячейки не определены" : "значение не подтверждено"
+                }.
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {result.sources.length > 0 && <PageSources jobId={jobId} sources={result.sources} />}
     </div>
   )
 }

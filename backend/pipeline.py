@@ -2,6 +2,7 @@
 
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
+from time import perf_counter
 
 import simplejson as json
 
@@ -10,6 +11,7 @@ from .document import assemble_document
 from .errors import PrototypeError
 from .page_selection import DEFAULT_SELECTION, resolve_pages
 from .storage import write_json
+from .validation import validate_document
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "docs" / "result.schema.json"
 RUN_ERRORS = (PrototypeError, OSError, ValueError)
@@ -71,6 +73,7 @@ def run(
     selection=DEFAULT_SELECTION,
     on_page=None, on_plan=None, on_wait=None, only_page=None, workers=1, worker_limit=None, on_limit=None,
 ):
+    started = perf_counter()
     records = []
     previous_usage = {}
     report_path = output / "report.json"
@@ -102,7 +105,14 @@ def run(
                 on_page=on_page, concurrency=concurrency,
             ))
         if len(extracted) == len(selected_pages):
-            write_json(output / "result.json", assemble_document(extracted, schema))
+            result = assemble_document(extracted, schema)
+            validation = validate_document(result, extracted, page_count)
+            validation.update(
+                run_seconds=round(perf_counter() - started, 2),
+                pages_recognized_this_run=pending_pages,
+            )
+            write_json(output / "validation.json", validation)
+            write_json(output / "result.json", result)
     except RUN_ERRORS as failure:
         message = (
             "Получен некорректный JSON."

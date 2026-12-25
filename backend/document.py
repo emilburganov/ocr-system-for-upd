@@ -1,11 +1,18 @@
 """Document schemas, normalization and control-document checks."""
 
 import re
+from datetime import date
 from decimal import Decimal
 
 from jsonschema import Draft7Validator, FormatChecker, ValidationError
 
 from .errors import PrototypeError
+
+RUSSIAN_MONTHS = (
+    "января", "февраля", "марта", "апреля", "мая", "июня",
+    "июля", "августа", "сентября", "октября", "ноября", "декабря",
+)
+
 
 def object_schema(properties):
     return {
@@ -43,12 +50,18 @@ def assemble_document(extracted_pages, schema):
         extracted = extracted_pages[page]
         _merge_printed_fields(invoice, extracted.get("invoice", {}))
         lines.extend(extracted["lines"])
+    total_pages = [
+        extracted["invoice"] for extracted in extracted_pages.values()
+        if extracted.get("totals_from_payment_row")
+    ]
+    for name in ("total_amount_without_vat", "total_vat_amount", "total_amount"):
+        # Earlier saved pages can contain unverified subtotals. Only the
+        # detected payment row supplies totals for a newly assembled result.
+        values = {page[name] for page in total_pages if page.get(name) is not None}
+        invoice[name] = next(iter(values)) if len(values) == 1 else None
+
     document = normalize_and_validate({"invoice": invoice, "lines": lines}, schema)
-    totals = document["invoice"]
-    _fill_invoice_details(totals)
-    gross, vat = totals["total_amount"], totals["total_vat_amount"]
-    if totals["total_amount_without_vat"] is None and gross is not None and vat is not None:
-        totals["total_amount_without_vat"] = gross - vat
+    _fill_invoice_details(document["invoice"])
     return document
 
 
@@ -63,7 +76,61 @@ def _merge_printed_fields(target, source):
                 _merge_printed_fields(target[name], value)
 
 
+def _parse_printed_date(text):
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
+        try:
+            return date.fromisoformat(text).isoformat()
+        except ValueError:
+            return None
+
+    text = re.sub(r"\s+(?:г\.?|года)$", "", text.strip(), flags=re.IGNORECASE)
+    parts = text.casefold().split("." if "." in text else None)
+    if len(parts) != 3:
+        return None
+    day, month, year = parts
+    if month in RUSSIAN_MONTHS:
+        month = str(RUSSIAN_MONTHS.index(month) + 1)
+    if len(year) != 4 or not all(part.isascii() and part.isdecimal() for part in (day, month, year)):
+        return None
+    try:
+        return date(int(year), int(month), int(day)).isoformat()
+    except ValueError:
+        return None
+
+
+def _split_shipping_document(document):
+    name = document.get("name")
+    if not name:
+        return
+
+    # Peel off a terminal date only when it is explicitly introduced by «от».
+    dated = re.fullmatch(r"(.+?)\s+от\s+(.+)", name.strip(), re.IGNORECASE)
+    if dated:
+        printed_date = _parse_printed_date(dated[2])
+        if printed_date:
+            document["date"] = document.get("date") or printed_date
+            name = dated[1]
+
+    numbered = re.fullmatch(r"(.+?)\s*,?\s*№\s*([^\s,]+)", name.strip())
+    if numbered:
+        document["number"] = document.get("number") or numbered[2]
+        name = numbered[1]
+
+    document["name"] = name.rstrip(" ,")
+
+
 def _fill_invoice_details(invoice):
+    shipping_document = invoice.get("shipping_document")
+    if shipping_document:
+        _split_shipping_document(shipping_document)
+
+    consignee = invoice.get("consignee")
+    if consignee and consignee.get("name") and consignee.get("address"):
+        name = " ".join(consignee["name"].casefold().split())
+        address = " ".join(consignee["address"].casefold().split())
+        if address == name:
+            consignee["address"] = None
+
     basis = invoice.get("transfer_info", {}).get("basis_document")
     if basis and basis["number"]:
         no_number = r"(?:б\s*[/.-]?\s*н\.?|без\s+номера)"
@@ -83,6 +150,11 @@ def _fill_invoice_details(invoice):
     if signer and signer["last_name"]:
         surname = re.sub(r"\s+(?:[^\W\d_]\.\s*)+$", "", signer["last_name"]).strip()
         signer["last_name"] = surname or None
+
+    if signer and signer["first_name"]:
+        first_name = signer["first_name"].strip()
+        if re.fullmatch(r"[^Wd_]|(?:[^Wd_].s*)+", first_name):
+            signer["first_name"] = None
 
     shipper = invoice.get("shipper")
     if shipper is not None and shipper["same_as_vendor"] is True:

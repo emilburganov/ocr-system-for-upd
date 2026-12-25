@@ -5,10 +5,15 @@ from unittest.mock import Mock, patch
 
 import fitz
 import numpy as np
+import simplejson as json
 
+from backend.grid_recognition import ScanTable
 from backend.ocr import orient_page
 from backend.openai_api import OpenAIPageReader
 from backend.pdf import open_pdf, render_page
+from backend.pipeline import SCHEMA_PATH
+from backend.recognition import recognize_page
+from test_table_cells import sample_cell
 
 
 class PdfOcrTest(unittest.TestCase):
@@ -41,3 +46,37 @@ class PdfOcrTest(unittest.TestCase):
         first = reader._page_image_input(image)
         self.assertIs(reader._page_image_input(image), first)
         self.assertNotEqual(reader._page_image_input(next_image), first)
+
+    def test_table_fragment_is_sent_for_initial_read_and_recheck(self):
+        image, records = sample_cell()
+        reader = OpenAIPageReader(
+            model="test", key="test", endpoint="https://example.test", usage_records=[],
+        )
+        schema = json.loads(SCHEMA_PATH.read_bytes())
+
+        def response(lines):
+            return {
+                "status": "completed",
+                "output": [{
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": json.dumps({"lines": lines})}],
+                }],
+            }
+
+        with patch.object(reader, "_send", side_effect=[
+            response([{"line_number": 1, "description": "Товар"}]),
+            response([{"line_number": 1}]),
+            {"status": "completed", "output": [{
+                "type": "message",
+                "content": [{"type": "output_text", "text": '{"line_number":1001}'}],
+            }]},
+        ]) as send:
+            result = recognize_page((image, records, ScanTable()), 63, schema, reader)
+
+        image_counts = []
+        for call in send.call_args_list:
+            request = json.loads(call.args[0].data)
+            images = [item for item in request["input"][0]["content"] if item["type"] == "input_image"]
+            image_counts.append(len(images))
+        self.assertEqual(image_counts, [2, 2, 1])
+        self.assertEqual(result["lines"][0]["line_number"], 1001)

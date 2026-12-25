@@ -12,6 +12,7 @@ import simplejson as json
 
 from .concurrency import MAX_PAGE_WORKERS
 from .errors import PrototypeError, RecognitionCancelled
+from .page_sources import source_crop
 from .page_selection import DEFAULT_SELECTION, selection_tokens
 from .storage import write_json
 
@@ -202,7 +203,7 @@ class JobStore:
 
     def artifact(self, job_id, filename):
         job = self._read(job_id)
-        if filename == "result.json" and job.get("restart_page") is not None:
+        if filename in {"result.json", "validation.json"} and not job["result_available"]:
             raise JobError("not_found", "Итоговый JSON обновляется.")
         path = self.root / job_id / filename
         if not path.is_file():
@@ -211,6 +212,20 @@ class JobStore:
 
     def page_result(self, job_id, page_number):
         return self.artifact(job_id, _page_result_name(page_number))
+
+    def page_source(self, job_id, page_number, source_index):
+        with self.lock:
+            path = self.page_result(job_id, page_number)
+            page = json.loads(path.read_bytes())
+            sources = page.get("sources", [])
+            if not 0 <= source_index < len(sources):
+                raise JobError("not_found", "Область источника не найдена.")
+            try:
+                preview = path.with_suffix(".jpg").read_bytes()
+            except FileNotFoundError as error:
+                raise JobError("not_found", "Изображение источника не найдено.") from error
+            box = sources[source_index]["box"]
+        return source_crop(preview, box)
 
     def _process(self, job_id):
         directory = self.root / job_id
@@ -295,6 +310,12 @@ class JobStore:
                 return
 
             path = self.root / job_id / _page_result_name(number)
+            preview = data.pop("_preview", None)
+            if preview is not None:
+                preview_path = path.with_suffix(".jpg")
+                temporary = preview_path.with_suffix(".jpg.tmp")
+                temporary.write_bytes(preview)
+                temporary.replace(preview_path)
             write_json(path, data)
             page.update(
                 status="ready",
@@ -322,8 +343,14 @@ class JobStore:
             elif error and not cancelled:
                 status = "error"
 
+            validation_path = directory / "validation.json"
+            validation_status = None
+            if complete and validation_path.is_file():
+                validation_status = json.loads(validation_path.read_bytes())["status"]
+
             job.update(
                 status=status,
+                validation_status=validation_status,
                 cancel_requested=False,
                 current_page=None,
                 waiting_for_api=False,

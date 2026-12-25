@@ -7,21 +7,27 @@ from .concurrency import MAX_PAGE_WORKERS
 from .config import OpenAISettings
 from .document import normalize_page
 from .errors import PrototypeError
-from .ocr import orient_page, read_text_hint
+from .grid_recognition import read_scan_table
+from .ocr import orient_page, read_ocr, text_hint
 from .openai_api import OpenAIPageReader, responses_url
+from .page_sources import locate_sources, page_preview
 from .pdf import open_pdf, render_page, render_table_start
 from .pipeline import run
-from .recovery import recheck_table_cells
+from .recovery import (
+    recheck_invoice_fields, recheck_table_cells, recover_missing_rows,
+    verify_payment_totals, verify_scan_grid,
+)
 
 
 def prepare_page(document, page):
     """Keep PyMuPDF and RapidOCR on the document thread."""
     image = orient_page(render_page(document, page))
-    return image, read_text_hint(image)
+    return image, read_ocr(image), read_scan_table(image)
 
 
 def recognize_page(prepared, page, schema, reader):
-    image, ocr_hint = prepared
+    image, records, scan_table = prepared
+    ocr_hint = text_hint(records)
 
     extracted = reader.read(
         image, page, schema,
@@ -29,7 +35,26 @@ def recognize_page(prepared, page, schema, reader):
         ocr_hint=ocr_hint,
     )
     data = normalize_page(extracted, schema)
-    recheck_table_cells(page, image, schema, data, reader=reader, ocr_hint=ocr_hint)
+    recover_missing_rows(page, schema, data, reader, scan_table.items)
+    checked = verify_scan_grid(page, image, schema, data, reader, scan_table.items)
+    recheck_table_cells(
+        page, image, schema, data, reader=reader, ocr_hint=ocr_hint, records=records, checked=checked,
+    )
+    recheck_invoice_fields(page, image, schema, data, reader=reader, ocr_hint=ocr_hint)
+    verify_payment_totals(page, schema, data, reader, scan_table.totals)
+    review_fields = data.pop("review_fields", [])
+    totals_from_payment_row = data.pop("totals_from_payment_row", False)
+    data = normalize_page(data, schema)
+    if totals_from_payment_row:
+        data["totals_from_payment_row"] = True
+    if review_fields:
+        data["review_fields"] = review_fields
+    if scan_table.items:
+        data["grid_line_numbers"] = [item.values["line_number"] for item in scan_table.items]
+    sources = locate_sources(page, data, records, image.shape)
+    if sources:
+        data["sources"] = sources
+        data["_preview"] = page_preview(image)
     return data
 
 

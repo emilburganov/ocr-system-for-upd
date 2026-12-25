@@ -338,7 +338,7 @@
             "$ref": "#/definitions/decimal"
           },
           "price_with_vat": {
-            "$ref": "#/definitions/decimal"
+            "type": "null"
           },
           "sum_price_with_vat": {
             "$ref": "#/definitions/decimal"

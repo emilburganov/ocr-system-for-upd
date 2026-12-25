@@ -26,6 +26,7 @@ RUN --mount=type=cache,id=upd-pip,target=/root/.cache/pip python -m pip install 
 RUN --mount=type=cache,id=upd-pip,target=/root/.cache/pip python -m pip install --no-deps rapidocr-onnxruntime==1.4.4
 ADD --chmod=0644 --checksum=sha256:1efb65bdc460af1c0e8733d005b20952b17ca5aac10ddb56c968333791c5eaa3 https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/rec/cyrillic_PP-OCRv3_rec_mobile.onnx /app/models/cyrillic_PP-OCRv3_rec.onnx
 ADD --chmod=0644 --checksum=sha256:369a82c6c8c479784a5d726448b83b1eafb5fef0a4129a5eaa3929625ddcd132 https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/paddle/PP-OCRv4/rec/cyrillic_PP-OCRv3_rec_mobile/cyrillic_dict.txt /app/models/cyrillic_dict.txt
+ADD --chmod=0644 --checksum=sha256:e8770c967605983d1570cdf5352041dfb68fa0c21664f49f47b155abd3e0e318 https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/rec/en_PP-OCRv4_rec_mobile.onnx /app/models/en_PP-OCRv4_rec.onnx
 
 COPY backend/*.py ./backend/
 COPY docs/result.schema.json ./docs/

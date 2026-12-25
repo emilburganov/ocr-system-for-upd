@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 import simplejson as json
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, StrictInt, StrictStr, ValidationError
 from starlette.requests import ClientDisconnect
 
@@ -134,9 +134,18 @@ def get_page(job_id: JobId, page: PageNumber, jobs: Jobs):
     return FileResponse(path, media_type="application/json")
 
 
+@router.get("/{job_id}/pages/{page}/sources/{source_index}")
+def get_page_source(job_id: JobId, page: PageNumber, source_index: int, jobs: Jobs):
+    return Response(
+        jobs.page_source(job_id, page, source_index),
+        media_type="image/png",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @router.get("/{job_id}/{filename}")
 def download_artifact(
-    job_id: JobId, filename: Literal["result.json", "report.json"], jobs: Jobs
+    job_id: JobId, filename: Literal["result.json", "report.json", "validation.json"], jobs: Jobs
 ):
     path = jobs.artifact(job_id, filename)
     if filename == "report.json":

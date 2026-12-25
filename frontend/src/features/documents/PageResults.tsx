@@ -27,7 +27,10 @@ export function PageResults({ job }: { job?: Job }) {
         {job && (job.result_available || job.report_available) && (
           <div className="flex flex-wrap gap-2">
             {job.result_available && <Button asChild size="sm">
-              <a href={artifactUrl(job.id, "result.json")} download>Скачать JSON</a>
+              <a href={artifactUrl(job.id, "result.json")} download>{job.validation_status === "needs_review" ? "Скачать черновик JSON" : "Скачать JSON"}</a>
+            </Button>}
+            {job.result_available && job.validation_status && <Button asChild size="sm" variant="outline">
+              <a href={artifactUrl(job.id, "validation.json")} download>Проверка данных</a>
             </Button>}
             {job.report_available && <Button asChild size="sm" variant="outline">
               <a href={artifactUrl(job.id, "report.json")} download>Отчёт</a>
@@ -35,6 +38,10 @@ export function PageResults({ job }: { job?: Job }) {
           </div>
         )}
       </div>
+      {job?.result_available && job.validation_status === "needs_review" &&
+        <p className="mb-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" role="status">
+          Результат требует сверки перед импортом в CRM. Подробности в файле проверки данных.
+        </p>}
       <div className="results-list" aria-live="polite">
         {pages.length === 0 && <p className="p-4 text-sm text-muted-foreground">
           Список страниц появится после загрузки PDF.
@@ -71,7 +78,7 @@ export function PageResults({ job }: { job?: Job }) {
               <p role="alert" className="px-4 pb-2 text-sm text-destructive">{restart.error.message}</p>}
             {pageNumber === page.number && (
               <div>
-                {details.data && <PageDetails result={details.data} />}
+                {details.data && <PageDetails key={page.version} result={details.data} jobId={job?.id ?? ""} />}
                 {details.isPending && <p className="page-details text-sm">Загружаем результат…</p>}
                 {details.isError && <p className="page-details text-sm text-destructive">{details.error.message}</p>}
               </div>

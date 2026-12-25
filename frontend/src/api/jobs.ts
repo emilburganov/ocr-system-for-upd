@@ -36,7 +36,11 @@ export function pageQuery(id: string, page: number | null, version = 0) {
   })
 }
 
-export function artifactUrl(id: string, name: "result.json" | "report.json") {
+export function pageSourceUrl(id: string, page: number, index: number) {
+  return `${jobUrl(id)}/pages/${page}/sources/${index}`
+}
+
+export function artifactUrl(id: string, name: "result.json" | "report.json" | "validation.json") {
   return `${jobUrl(id)}/${name}`
 }
 

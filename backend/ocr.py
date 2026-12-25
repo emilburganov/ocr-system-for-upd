@@ -61,7 +61,3 @@ def text_hint(records) -> str | None:
     if len(text) > MAX_HINT_CHARS:
         text = text[:MAX_HINT_CHARS + 1].rpartition("\n")[0]
     return text or None
-
-
-def read_text_hint(image: np.ndarray) -> str | None:
-    return text_hint(read_ocr(image))
