@@ -6,65 +6,13 @@ from decimal import Decimal
 
 from .document import normalize_and_validate, normalize_page, object_schema, page_schema, signer_position_from_text
 from .errors import PrototypeError, RecognitionCancelled, TemporaryAPIError
-from .ocr import read_text_hint
-from .pdf import render_first_page_table_tail, render_page, render_table_check
-from .table_grid import read_table_grid
+from .pdf import render_first_page_table_tail, render_table_check
 
 
-def recover_signer_position(pdf, page, directory, data):
+def recover_signer_position(data, text):
     signer = data.get("invoice", {}).get("signer")
-    if not signer or signer["authority_type"] is not None or not signer["last_name"]:
-        return
-    try:
-        text = read_text_hint(render_page(pdf, page, directory, scale=3200))
-    except (PrototypeError, OSError, subprocess.TimeoutExpired):
-        return
-    if text:
+    if text and signer and signer["authority_type"] is None and signer["last_name"]:
         signer["authority_type"] = signer_position_from_text(signer["last_name"], text)
-
-
-def reconcile_table_grid(pdf, directory, page, data):
-    """Use local cell readings before requesting another vision pass."""
-    lines = data["lines"]
-    if not lines:
-        return
-    try:
-        rows = read_table_grid(render_page(pdf, page, directory, scale=2400))
-        if not rows or (len(lines) == len(rows) == 1 and rows[0].number in (None, 1)):
-            rows = read_table_grid(render_page(pdf, page, directory, scale=3200)) or rows
-    except (PrototypeError, OSError, subprocess.TimeoutExpired):
-        return
-    _apply_local_rows(lines, rows)
-
-
-def _apply_local_rows(lines, rows):
-    by_number = {row.number: row for row in rows if row.number is not None}
-    counts = Counter(line["line_number"] for line in lines)
-    aligned = len(rows) == len(lines) and bool(by_number) and all(
-        row.number in (None, line["line_number"]) and _compatible_code(line, row)
-        for line, row in zip(lines, rows)
-    )
-    if len(lines) == len(rows) == 1 and _compatible_code(lines[0], rows[0]):
-        line, row = lines[0], rows[0]
-        printed = line["line_number"]
-        if row.number is not None and (printed is None or (printed == 1 and row.number > 1)):
-            line["line_number"] = row.number
-            counts[row.number] = 1
-    for index, line in enumerate(lines):
-        number = line["line_number"]
-        row = rows[index] if aligned else None
-        if not aligned and counts[number] == 1:
-            row = by_number.get(number)
-        if row is not None and row.quantity is not None and _compatible_code(line, row):
-            current = line["quantity"]
-            if current is None or _quantity_matches_total(line, current) is not True:
-                line["quantity"] = row.quantity
-            elif _quantity_matches_total(line, row.quantity) is not False:
-                line["quantity"] = row.quantity
-
-
-def _compatible_code(line, row):
-    return line["unit_okei_code"] in (None, row.unit_okei_code)
 
 
 def _quantity_matches_total(line, quantity):
@@ -75,7 +23,7 @@ def _quantity_matches_total(line, quantity):
     return abs(quantity * price - total) <= Decimal("0.01")
 
 
-def recheck_table_cells(pdf, directory, page, image, schema, data, *, reader, page_count):
+def recheck_table_cells(page, image, schema, data, *, reader, page_count, ocr_hint=None):
     lines = data["lines"]
     suspicious = []
     for line in lines:
@@ -104,9 +52,9 @@ def recheck_table_cells(pdf, directory, page, image, schema, data, *, reader, pa
     }
     verified = []
     try:
-        crop = render_table_check(pdf, page, directory, image, number_only=check_number and not check_quantity)
+        crop = render_table_check(image, number_only=check_number and not check_quantity)
         candidate = reader.read(
-            image, page, check_schema, table_start=crop,
+            image, page, check_schema, table_start=crop, ocr_hint=ocr_hint,
             additional_instruction=(
                 "Независимо перечитай только запрошенные ячейки каждой товарной строки. "
                 "Найди заголовки и границы граф на этой странице независимо от смещения таблицы. "
@@ -142,13 +90,13 @@ def recheck_table_cells(pdf, directory, page, image, schema, data, *, reader, pa
 
 
 def recover_first_page_tail(
-    pdf, directory, full_page_image, schema, data, *, reader
+    full_page_image, schema, data, *, reader
 ):
     lines = data["lines"]
     present = {line["line_number"] for line in lines}
     extraction_schema = page_schema(schema, 1, 1, lines_only=True)
     try:
-        image = render_first_page_table_tail(pdf, directory, full_page_image)
+        image = render_first_page_table_tail(full_page_image)
         candidate = reader.read(
             image,
             1,

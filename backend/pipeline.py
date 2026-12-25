@@ -1,7 +1,6 @@
 """Recognize PDF pages and write the result and token usage."""
 
 import subprocess
-import tempfile
 from pathlib import Path
 
 import simplejson as json
@@ -9,9 +8,9 @@ import simplejson as json
 from .document import assemble_document, normalize_page, page_schema
 from .errors import PrototypeError
 from .page_selection import DEFAULT_SELECTION, resolve_pages
+from .ocr import orient_page, read_text_hint
 from .pdf import pdf_page_count, render_page, render_table_start
 from .recovery import (
-    reconcile_table_grid,
     recheck_table_cells,
     recover_first_page_tail,
     recover_signer_position,
@@ -33,18 +32,19 @@ def summarize_usage(records):
     }
 
 
-def _read_page(pdf, page, page_count, directory, schema, reader):
+def _read_page(pdf, page, page_count, schema, reader):
     extraction_schema = page_schema(schema, page, page_count)
-    image = render_page(pdf, page, directory)
-    table_start = render_table_start(pdf, page, directory, image)
-    extracted = reader.read(image, page, extraction_schema, table_start=table_start)
+    image = orient_page(render_page(pdf, page))
+    hint = read_text_hint(image)
+    extracted = reader.read(
+        image, page, extraction_schema, table_start=render_table_start(image), ocr_hint=hint or "",
+    )
     data = normalize_page(extracted, extraction_schema)
-    recover_signer_position(pdf, page, directory, data)
+    recover_signer_position(data, hint)
     if page == 1 and page_count > 1:
-        recover_first_page_tail(pdf, directory, image, schema, data, reader=reader)
-    reconcile_table_grid(pdf, directory, page, data)
+        recover_first_page_tail(image, schema, data, reader=reader)
     recheck_table_cells(
-        pdf, directory, page, image, schema, data, reader=reader, page_count=page_count,
+        page, image, schema, data, reader=reader, page_count=page_count, ocr_hint=hint or "",
     )
     return data
 
@@ -66,17 +66,15 @@ def run(
         extracted = (on_plan(selected_pages, page_count) or {}) if on_plan else {}
         reader = create_reader(records, on_wait=on_wait)
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-        with tempfile.TemporaryDirectory(prefix="upd-prototype-") as directory:
-            work_directory = Path(directory)
-            for page in selected_pages:
-                if page in extracted:
-                    continue
-                if on_page:
-                    on_page(page, None)
-                data = _read_page(pdf, page, page_count, work_directory, schema, reader)
-                extracted[page] = data
-                if on_page:
-                    on_page(page, data)
+        for page in selected_pages:
+            if page in extracted:
+                continue
+            if on_page:
+                on_page(page, None)
+            data = _read_page(pdf, page, page_count, schema, reader)
+            extracted[page] = data
+            if on_page:
+                on_page(page, data)
         page = None
         write_json(output / "result.json", assemble_document(extracted, schema))
     except RUN_ERRORS as failure:

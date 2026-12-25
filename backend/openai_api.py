@@ -1,12 +1,14 @@
 """OpenAI-compatible Responses API transport and extraction prompt."""
 
 import base64
+from io import BytesIO
 from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 import simplejson as json
+from PIL import Image
 
 from .errors import PrototypeError, TemporaryAPIError
 
@@ -132,10 +134,9 @@ class OpenAIPageReader:
         self._usage_records = usage_records
         self._on_wait = on_wait
 
-    def read(self, image, page, schema, *, additional_instruction="", table_start=None):
-        request = self._build_request(
-            image, page, schema, additional_instruction, self._read_ocr(image), table_start
-        )
+    def read(self, image, page, schema, *, additional_instruction="", table_start=None, ocr_hint=None):
+        hint = self._read_ocr(image) if ocr_hint is None else ocr_hint
+        request = self._build_request(image, page, schema, additional_instruction, hint, table_start)
         payload = self._send(request)
 
         if payload.get("usage") is not None:
@@ -228,7 +229,9 @@ class OpenAIPageReader:
 
 
 def _image_input(image):
-    encoded = base64.b64encode(image).decode("ascii")
+    png = BytesIO()
+    Image.fromarray(image).save(png, format="PNG")
+    encoded = base64.b64encode(png.getbuffer()).decode("ascii")
     return {
         "type": "input_image",
         "image_url": f"data:image/png;base64,{encoded}",
