@@ -7,16 +7,6 @@ from jsonschema import Draft7Validator, FormatChecker, ValidationError
 
 from .errors import PrototypeError
 
-TOTAL_COLUMNS = {
-    "sum_price": "total_amount_without_vat",
-    "vat_amount": "total_vat_amount",
-    "sum_price_with_vat": "total_amount",
-}
-
-
-FINAL_FIELDS = (*TOTAL_COLUMNS.values(), "transfer_info", "signer")
-
-
 def object_schema(properties):
     return {
         "type": "object",
@@ -24,26 +14,6 @@ def object_schema(properties):
         "required": list(properties),
         "additionalProperties": False,
     }
-
-
-def page_schema(document_schema, page, page_count, *, lines_only=False):
-    invoice = document_schema["properties"]["invoice"]["properties"]
-    fields = ["number", "invoice_date"]
-    if page == 1:
-        fields.extend(
-            name for name in invoice if name not in FINAL_FIELDS and name not in fields
-        )
-    if page == page_count:
-        fields.extend(FINAL_FIELDS)
-    properties = {
-        "lines": {
-            "type": "array",
-            "items": document_schema["properties"]["lines"]["items"],
-        },
-    }
-    if fields and not lines_only:
-        properties["invoice"] = object_schema({name: invoice[name] for name in fields})
-    return {**object_schema(properties), "definitions": document_schema["definitions"]}
 
 
 def normalize_and_validate(value, schema):
@@ -62,8 +32,6 @@ def normalize_and_validate(value, schema):
 def normalize_page(value, schema):
     page = normalize_and_validate(value, schema)
     _fill_invoice_details(page.get("invoice", {}))
-    for line in page["lines"]:
-        line["price_with_vat"] = None
     return page
 
 
@@ -73,9 +41,7 @@ def assemble_document(extracted_pages, schema):
     lines = []
     for page in sorted(extracted_pages):
         extracted = extracted_pages[page]
-        for name, value in extracted.get("invoice", {}).items():
-            if invoice.get(name) is None:
-                invoice[name] = value
+        _merge_printed_fields(invoice, extracted.get("invoice", {}))
         lines.extend(extracted["lines"])
     document = normalize_and_validate({"invoice": invoice, "lines": lines}, schema)
     totals = document["invoice"]
@@ -86,26 +52,15 @@ def assemble_document(extracted_pages, schema):
     return document
 
 
-def signer_position_from_text(surname, text):
-    """Use a clearly printed position near the recognized signer."""
-    position = re.compile(
-        r"(?:(?:генеральный|исполнительный|коммерческий|финансовый) директор"
-        r"|директор|главный бухгалтер|индивидуальный предприниматель)", re.IGNORECASE,
-    )
-    surname_pattern = re.compile(rf"\b{re.escape(surname)}\b", re.IGNORECASE)
-    lines = [" ".join(line.split()) for line in text.splitlines() if line.strip()]
-    candidates = []
-    for index, line in enumerate(lines):
-        if surname_pattern.search(line):
-            start = max(0, index - 3)
-            for other_index, other in enumerate(lines[start:index + 4], start=start):
-                if position.fullmatch(other):
-                    candidates.append((abs(index - other_index), other.casefold()))
-    if not candidates:
-        return None
-    distance = min(distance for distance, _ in candidates)
-    nearest = {title for offset, title in candidates if offset == distance}
-    return next(iter(nearest)).capitalize() if len(nearest) == 1 else None
+def _merge_printed_fields(target, source):
+    for name, value in source.items():
+        current = target.get(name)
+        if isinstance(current, dict) and isinstance(value, dict):
+            _merge_printed_fields(current, value)
+        elif current is None:
+            target[name] = {} if isinstance(value, dict) else value
+            if isinstance(value, dict):
+                _merge_printed_fields(target[name], value)
 
 
 def _fill_invoice_details(invoice):
@@ -128,10 +83,6 @@ def _fill_invoice_details(invoice):
     if signer and signer["last_name"]:
         surname = re.sub(r"\s+(?:[^\W\d_]\.\s*)+$", "", signer["last_name"]).strip()
         signer["last_name"] = surname or None
-
-    shipping_document = invoice.get("shipping_document")
-    if shipping_document is not None and shipping_document["date"] is None:
-        shipping_document["date"] = invoice.get("invoice_date")
 
     shipper = invoice.get("shipper")
     if shipper is not None and shipper["same_as_vendor"] is True:

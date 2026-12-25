@@ -5,16 +5,12 @@ from pathlib import Path
 
 import simplejson as json
 
-from .document import assemble_document, normalize_page, page_schema
+from .document import assemble_document, normalize_page
 from .errors import PrototypeError
 from .page_selection import DEFAULT_SELECTION, resolve_pages
 from .ocr import orient_page, read_text_hint
 from .pdf import pdf_page_count, render_page, render_table_start
-from .recovery import (
-    recheck_table_cells,
-    recover_first_page_tail,
-    recover_signer_position,
-)
+from .recovery import recheck_table_cells
 from .storage import write_json
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "docs" / "result.schema.json"
@@ -32,19 +28,15 @@ def summarize_usage(records):
     }
 
 
-def _read_page(pdf, page, page_count, schema, reader):
-    extraction_schema = page_schema(schema, page, page_count)
+def _read_page(pdf, page, schema, reader):
     image = orient_page(render_page(pdf, page))
     hint = read_text_hint(image)
     extracted = reader.read(
-        image, page, extraction_schema, table_start=render_table_start(image), ocr_hint=hint or "",
+        image, page, schema, table_start=render_table_start(image), ocr_hint=hint or "",
     )
-    data = normalize_page(extracted, extraction_schema)
-    recover_signer_position(data, hint)
-    if page == 1 and page_count > 1:
-        recover_first_page_tail(image, schema, data, reader=reader)
+    data = normalize_page(extracted, schema)
     recheck_table_cells(
-        page, image, schema, data, reader=reader, page_count=page_count, ocr_hint=hint or "",
+        page, image, schema, data, reader=reader, ocr_hint=hint or "",
     )
     return data
 
@@ -71,7 +63,7 @@ def run(
                 continue
             if on_page:
                 on_page(page, None)
-            data = _read_page(pdf, page, page_count, schema, reader)
+            data = _read_page(pdf, page, schema, reader)
             extracted[page] = data
             if on_page:
                 on_page(page, data)

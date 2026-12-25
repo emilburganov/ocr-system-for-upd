@@ -27,10 +27,6 @@ def render_page(pdf: Path, page: int) -> np.ndarray:
         raise PrototypeError(f"Не удалось отрисовать страницу {page}.") from error
 
 
-def render_first_page_table_tail(image):
-    return image[image.shape[0] * 3 // 4:]
-
-
 def render_table_start(image):
     return image[:, :max(1, image.shape[1] // 4)]
 

@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import simplejson as json
 
-from backend.document import normalize_page, page_schema, parse_quantity
+from backend.document import normalize_page, parse_quantity
 from backend.pipeline import SCHEMA_PATH
 
 
@@ -24,6 +24,6 @@ class QuantityTest(unittest.TestCase):
         schema = json.loads(SCHEMA_PATH.read_bytes())
         page = normalize_page(
             {"lines": [{"quantity": "7,000"}]},
-            page_schema(schema, 2, 3, lines_only=True),
+            schema,
         )
         self.assertEqual(page["lines"][0]["quantity"], Decimal("7"))
