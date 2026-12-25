@@ -211,3 +211,34 @@ class TableColumnsTest(unittest.TestCase):
         readings = {(0, index): (value, 0.99) for index, value in enumerate(header)}
         with patch("backend.grid_recognition._read_cells", return_value=readings):
             self.assertEqual(_find_header(grid, None), (0, 5))
+
+    def test_faint_leading_digit_is_included_in_the_reread_crop(self):
+        from backend.grid_recognition import _text_lines
+
+        cell = np.full((32, 90, 3), 255, dtype=np.uint8)
+        cell[8:24, 35:39] = 190
+        cell[8:24, 44:75] = 40
+        regular, = _text_lines(cell)
+        widened, = _text_lines(cell, include_faint_edges=True)
+
+        self.assertFalse(np.any(regular == 190))
+        self.assertTrue(np.any(widened == 190))
+
+    def test_rereads_gross_cell_after_arithmetic_disagreement(self):
+        from unittest.mock import patch
+
+        from backend.grid_recognition import _reread_gross_with_faint_edges
+
+        columns = {"sum_price": 0, "vat_amount": 1, "sum_price_with_vat": 2}
+        primary = {(0, 0): ("600.72", .99), (0, 1): ("120.14", .99), (0, 2): ("20.86", .99)}
+        checks = {key: Decimal(reading[0]) for key, reading in primary.items()}
+        first, second = Mock(), Mock()
+        with (
+            patch("backend.grid_recognition._second_number_recognizer", return_value=second),
+            patch("backend.grid_recognition._read_cells", return_value={(0, 2): ("720,86", .98)}) as read,
+        ):
+            _reread_gross_with_faint_edges(None, [0], columns, primary, checks, first)
+
+        self.assertEqual(primary[(0, 2)][0], "720,86")
+        self.assertEqual(checks[(0, 2)], Decimal("720.86"))
+        self.assertTrue(all(call.kwargs["include_faint_edges"] for call in read.call_args_list))

@@ -26,10 +26,11 @@ FIELDS = {
     "quantity": 1,
     "price": 2,
     "sum_price": 3,
+    "vat_amount": 6,
     "sum_price_with_vat": 7,
 }
 TOTALS = {"total_amount_without_vat": 3, "total_vat_amount": 6, "total_amount": 7}
-AMOUNTS = ("quantity", "price", "sum_price", "sum_price_with_vat")
+AMOUNTS = ("quantity", "price", "sum_price", "vat_amount", "sum_price_with_vat")
 
 
 @dataclass(frozen=True)
@@ -64,7 +65,7 @@ def _second_number_recognizer():
     return TextRecognizer(config)
 
 
-def _text_lines(cell):
+def _text_lines(cell, *, include_faint_edges=False):
     if min(cell.shape[:2]) < 8:
         return []
     margin_x = 2
@@ -81,7 +82,10 @@ def _text_lines(cell):
         if not len(columns):
             continue
         # The projection finds the crop. The recognizer gets the original colors.
-        crop = cell[top:bottom, columns[0]:columns[-1] + 1, ::-1]
+        margin = (bottom - top) // 2 + 2 if include_faint_edges else 0
+        left = max(0, columns[0] - margin)
+        right = columns[-1] + margin + 1
+        crop = cell[top:bottom, left:right, ::-1]
         crops.append(cv.copyMakeBorder(crop, 2, 2, 2, 2, cv.BORDER_CONSTANT, value=(255, 255, 255)))
     return crops
 
@@ -97,8 +101,13 @@ def _tight_money_crop(crop):
     return crop
 
 
-def _read_cells(grid, cells, recognize, *, padding=0, horizontal_scale=1, tight=False):
-    batches = [_text_lines(grid.cell(row, column)) for row, column in cells]
+def _read_cells(
+    grid, cells, recognize, *, padding=0, horizontal_scale=1, tight=False, include_faint_edges=False,
+):
+    batches = [
+        _text_lines(grid.cell(row, column), include_faint_edges=include_faint_edges)
+        for row, column in cells
+    ]
     if tight:
         batches = [[_tight_money_crop(crop) for crop in batch] for batch in batches]
     if horizontal_scale != 1:
@@ -211,6 +220,34 @@ def _reread_money_cells(grid, cells, primary, checks, recognize):
             checks[cell] = value
 
 
+def _reread_gross_with_faint_edges(grid, rows, columns, primary, checks, recognize):
+    required = ("sum_price", "vat_amount", "sum_price_with_vat")
+    secondary = _second_number_recognizer()
+    if secondary is None or any(field not in columns for field in required):
+        return
+
+    disputed = {}
+    for row in rows:
+        net_cell, vat_cell, gross_cell = ((row, columns[field]) for field in required)
+        net, vat, gross = (_parse_reading(primary[cell]) for cell in (net_cell, vat_cell, gross_cell))
+        if net is None or vat is None or net != checks.get(net_cell) or vat != checks.get(vat_cell):
+            continue
+        if gross is None or abs(gross - net - vat) > Decimal("0.01"):
+            disputed[gross_cell] = net + vat
+
+    cells = list(disputed)
+    first = _read_cells(grid, cells, recognize, include_faint_edges=True)
+    second = _read_cells(grid, cells, secondary, include_faint_edges=True)
+    for cell, reading in first.items():
+        value = _parse_reading(reading)
+        if (
+            value is not None and value == _parse_reading(second[cell])
+            and abs(value - disputed[cell]) <= Decimal("0.01")
+        ):
+            primary[cell] = reading
+            checks[cell] = value
+
+
 def _find_payment_row(grid, rows, unit):
     lookalikes = str.maketrans("bceorkat", "всеогкат")
     matches = []
@@ -289,6 +326,7 @@ def _read_table(grid, recognize):
         for name in ("price", "sum_price", "sum_price_with_vat") if name in columns
     ]
     _reread_money_cells(grid, money_cells, values, checks, recognize)
+    _reread_gross_with_faint_edges(grid, rows, columns, values, checks, recognize)
     found = []
     unnumbered = []
     for row in rows:
