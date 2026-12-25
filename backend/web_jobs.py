@@ -42,6 +42,7 @@ class JobStore:
             job = json.loads(path.read_text(encoding="utf-8"))
             if job["status"] in {"queued", "processing"}:
                 cancelled = job.get("cancel_requested", False)
+                job.pop("queued_restart_page", None)
                 job.update(
                     status="cancelled" if cancelled else "error",
                     current_page=None,
@@ -147,6 +148,7 @@ class JobStore:
             if snapshot["received"] != job["size"]:
                 raise JobError("conflict", "Загрузка файла ещё не завершена.")
             job.update(status="queued", error=None, waiting_for_api=False, cancel_requested=False)
+            job.pop("only_page", None)
             self._write(job)
             self.executor.submit(self._process, job_id)
             return self._snapshot(job)
@@ -157,22 +159,33 @@ class JobStore:
     def restart_page(self, job_id, number):
         with self.lock:
             job = self._read(job_id)
-            if job["status"] != "complete":
-                raise JobError("conflict", "Дождитесь завершения распознавания документа.")
             page = next((page for page in job["pages"] if page["number"] == number), None)
             if page is None or page["status"] != "ready":
                 raise JobError("not_found", "Готовая страница не найдена.")
-            job.update(status="queued", restart_page=number, result_available=False)
-            page["status"] = "pending"
-            self._write(job)
-            self.executor.submit(self._process, job_id)
+            if job["status"] in {"queued", "processing"}:
+                if job.get("queued_restart_page") not in (None, number):
+                    raise JobError("conflict", "Другая страница уже ожидает перераспознавания.")
+                job["queued_restart_page"] = number
+                self._write(job)
+            else:
+                self._queue_page_restart(job, page)
             return self._snapshot(job)
+
+    def _queue_page_restart(self, job, page):
+        job.update(
+            status="queued", restart_page=page["number"], only_page=page["number"],
+            result_available=False, error=None, waiting_for_api=False, cancel_requested=False,
+        )
+        page["status"] = "pending"
+        self._write(job)
+        self.executor.submit(self._process, job["id"])
 
     def cancel(self, job_id):
         with self.lock:
             job = self._read(job_id)
             if job["status"] in {"queued", "processing"}:
                 job.update(cancel_requested=True, waiting_for_api=False)
+                job.pop("queued_restart_page", None)
                 self._write(job)
             return self._snapshot(job)
 
@@ -205,6 +218,7 @@ class JobStore:
                 directory / "document.pdf",
                 directory,
                 selection=job.get("selection", DEFAULT_SELECTION),
+                only_page=job.get("only_page"),
                 on_page=partial(self._record_page, job_id),
                 on_plan=partial(self._record_plan, job_id),
                 on_wait=partial(self._record_wait, job_id),
@@ -220,10 +234,17 @@ class JobStore:
             self._check_cancelled(job)
             saved = {}
             planned = []
-            versions = {page["number"]: page.get("version", 0) for page in job["pages"]}
+            previous = {page["number"]: page for page in job["pages"]}
             for number in pages:
                 path = self.root / job_id / _page_result_name(number)
-                page = {"number": number, "status": "pending", "version": versions.get(number, 0)}
+                page = {
+                    "number": number, "status": "pending",
+                    "version": previous.get(number, {}).get("version", 0),
+                }
+                if job.get("only_page") not in (None, number):
+                    page["status"] = previous.get(number, {}).get("status", "pending")
+                    if page["status"] == "processing":
+                        page["status"] = "pending"
                 if path.is_file() and number != job.get("restart_page"):
                     saved[number] = json.loads(path.read_bytes(), use_decimal=True)
                     page.update(status="ready", line_count=len(saved[number]["lines"]))
@@ -262,15 +283,17 @@ class JobStore:
         with self.lock:
             job = self._read(job_id)
             cancelled = bool(job.get("cancel_requested")) and bool(error)
+            complete = not error and all(page["status"] == "ready" for page in job["pages"])
             if not error:
                 job.pop("restart_page", None)
+                job.pop("only_page", None)
             job.update(
-                status="cancelled" if cancelled else ("error" if error else "complete"),
+                status="complete" if complete else ("error" if error and not cancelled else "cancelled"),
                 cancel_requested=False,
                 current_page=None,
                 waiting_for_api=False,
                 result_available=(
-                    job.get("restart_page") is None and (directory / "result.json").is_file()
+                    complete and (directory / "result.json").is_file()
                 ),
                 report_available=(directory / "report.json").is_file(),
                 error=error["message"] if error and not cancelled else None,
@@ -278,4 +301,9 @@ class JobStore:
             for page in job["pages"]:
                 if page["status"] == "processing":
                     page["status"] = "pending" if cancelled else "error"
+            queued_page = job.pop("queued_restart_page", None)
+            if queued_page is not None:
+                page = next(page for page in job["pages"] if page["number"] == queued_page)
+                self._queue_page_restart(job, page)
+                return
             self._write(job)

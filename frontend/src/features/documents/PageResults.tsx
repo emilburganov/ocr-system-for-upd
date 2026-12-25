@@ -61,10 +61,9 @@ export function PageResults({ job }: { job?: Job }) {
               </button>
               {job && page.status === "ready" && (
                 <Button size="sm" variant="outline" className="m-2"
-                  disabled={job.status !== "complete" || restart.isPending}
-                  title={job.status === "complete" ? undefined : "Доступно после обработки документа"}
+                  disabled={job.queued_restart_page !== undefined || job.cancel_requested || restart.isPending}
                   onClick={() => restart.mutate({ id: job.id, page: page.number })}>
-                  Распознать заново
+                  {job.queued_restart_page === page.number ? "В очереди" : "Распознать заново"}
                 </Button>
               )}
             </div>

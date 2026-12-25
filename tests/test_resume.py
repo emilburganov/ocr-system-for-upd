@@ -130,3 +130,31 @@ class ResumeTest(unittest.TestCase):
                 self.assertEqual(store.get(job_id)["pages"][1]["version"], 2)
             finally:
                 store.close()
+
+    def test_restart_during_processing_runs_after_failure_without_reading_pending_pages(self):
+        def read_page(_pdf, page, *_args):
+            if page == 2:
+                store.restart_page(job_id, 1)
+                raise TemporaryAPIError("HTTP 503")
+            return {"lines": [{"line_number": page}]}
+
+        with (
+            TemporaryDirectory() as directory,
+            patch("backend.pipeline.pdf_page_count", return_value=3),
+            patch("backend.pipeline._read_page", side_effect=read_page) as read,
+        ):
+            job_id = "d" * 32
+            pdf = b"%PDF-"
+            store = JobStore(directory, partial(run, create_reader=lambda *_args, **_kw: None))
+            try:
+                store.create(job_id, "test.pdf", len(pdf), "all")
+                store.append(job_id, 0, pdf)
+                store.start(job_id)
+                for _ in range(2):
+                    store.executor.submit(lambda: None).result()
+                job = store.get(job_id)
+                self.assertEqual([call.args[1] for call in read.call_args_list], [1, 2, 1])
+                self.assertEqual([page["status"] for page in job["pages"]], ["ready", "error", "pending"])
+                self.assertFalse(job["result_available"])
+            finally:
+                store.close()

@@ -43,7 +43,7 @@ def _read_page(pdf, page, schema, reader):
 
 def run(
     pdf, output, *, create_reader, selection=DEFAULT_SELECTION,
-    on_page=None, on_plan=None, on_wait=None,
+    on_page=None, on_plan=None, on_wait=None, only_page=None,
 ):
     records = []
     previous_usage = {}
@@ -59,7 +59,7 @@ def run(
         reader = create_reader(records, on_wait=on_wait)
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
         for page in selected_pages:
-            if page in extracted:
+            if page in extracted or (only_page is not None and page != only_page):
                 continue
             if on_page:
                 on_page(page, None)
@@ -68,7 +68,8 @@ def run(
             if on_page:
                 on_page(page, data)
         page = None
-        write_json(output / "result.json", assemble_document(extracted, schema))
+        if len(extracted) == len(selected_pages):
+            write_json(output / "result.json", assemble_document(extracted, schema))
     except RUN_ERRORS as failure:
         message = (
             "Получен некорректный JSON."

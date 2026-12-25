@@ -8,6 +8,7 @@ export const jobSchema = z.object({
   status: z.enum(["uploading", "queued", "processing", "complete", "error", "cancelled"]),
   cancel_requested: z.boolean().default(false),
   waiting_for_api: z.boolean().default(false),
+  queued_restart_page: z.number().optional(),
   current_page: z.number().nullable(),
   pages: z.array(z.object({
     number: z.number(),
