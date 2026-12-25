@@ -12,6 +12,7 @@ export const jobSchema = z.object({
   pages: z.array(z.object({
     number: z.number(),
     status: z.enum(["pending", "processing", "ready", "error"]),
+    version: z.number().default(0),
     line_count: z.number().optional(),
   })),
   result_available: z.boolean(),

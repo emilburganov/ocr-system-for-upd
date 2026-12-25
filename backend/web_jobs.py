@@ -154,6 +154,20 @@ class JobStore:
     def resume(self, job_id):
         return self.start(job_id, resume=True)
 
+    def restart_page(self, job_id, number):
+        with self.lock:
+            job = self._read(job_id)
+            if job["status"] != "complete":
+                raise JobError("conflict", "Дождитесь завершения распознавания документа.")
+            page = next((page for page in job["pages"] if page["number"] == number), None)
+            if page is None or page["status"] != "ready":
+                raise JobError("not_found", "Готовая страница не найдена.")
+            job.update(status="queued", restart_page=number, result_available=False)
+            page["status"] = "pending"
+            self._write(job)
+            self.executor.submit(self._process, job_id)
+            return self._snapshot(job)
+
     def cancel(self, job_id):
         with self.lock:
             job = self._read(job_id)
@@ -168,7 +182,9 @@ class JobStore:
             raise RecognitionCancelled("Распознавание отменено.")
 
     def artifact(self, job_id, filename):
-        self._read(job_id)
+        job = self._read(job_id)
+        if filename == "result.json" and job.get("restart_page") is not None:
+            raise JobError("not_found", "Итоговый JSON обновляется.")
         path = self.root / job_id / filename
         if not path.is_file():
             raise JobError("not_found", "Результат ещё не готов.")
@@ -204,10 +220,11 @@ class JobStore:
             self._check_cancelled(job)
             saved = {}
             planned = []
+            versions = {page["number"]: page.get("version", 0) for page in job["pages"]}
             for number in pages:
                 path = self.root / job_id / _page_result_name(number)
-                page = {"number": number, "status": "pending"}
-                if path.is_file():
+                page = {"number": number, "status": "pending", "version": versions.get(number, 0)}
+                if path.is_file() and number != job.get("restart_page"):
                     saved[number] = json.loads(path.read_bytes(), use_decimal=True)
                     page.update(status="ready", line_count=len(saved[number]["lines"]))
                 planned.append(page)
@@ -235,7 +252,7 @@ class JobStore:
 
             path = self.root / job_id / _page_result_name(number)
             write_json(path, data)
-            page.update(status="ready", line_count=len(data["lines"]))
+            page.update(status="ready", line_count=len(data["lines"]), version=page.get("version", 0) + 1)
             job["current_page"] = None
             self._write(job)
             self._check_cancelled(job)
@@ -245,12 +262,16 @@ class JobStore:
         with self.lock:
             job = self._read(job_id)
             cancelled = bool(job.get("cancel_requested")) and bool(error)
+            if not error:
+                job.pop("restart_page", None)
             job.update(
                 status="cancelled" if cancelled else ("error" if error else "complete"),
                 cancel_requested=False,
                 current_page=None,
                 waiting_for_api=False,
-                result_available=(directory / "result.json").is_file(),
+                result_available=(
+                    job.get("restart_page") is None and (directory / "result.json").is_file()
+                ),
                 report_available=(directory / "report.json").is_file(),
                 error=error["message"] if error and not cancelled else None,
             )

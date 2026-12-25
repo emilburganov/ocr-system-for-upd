@@ -102,3 +102,31 @@ class ResumeTest(unittest.TestCase):
                 read.assert_called_once()
             finally:
                 store.close()
+
+    def test_restart_replaces_only_the_requested_page_and_rebuilds_result(self):
+        with (
+            TemporaryDirectory() as directory,
+            patch("backend.pipeline.pdf_page_count", return_value=3),
+            patch("backend.pipeline._read_page") as read,
+        ):
+            read.side_effect = [
+                {"lines": [{"line_number": number}]} for number in (1, 2, 3, 20)
+            ]
+            store = JobStore(directory, partial(run, create_reader=lambda *_args, **_kw: None))
+            try:
+                job_id = "c" * 32
+                pdf = b"%PDF-"
+                store.create(job_id, "test.pdf", len(pdf), "all")
+                store.append(job_id, 0, pdf)
+                store.start(job_id)
+                store.executor.submit(lambda: None).result()
+                store.restart_page(job_id, 2)
+                store.executor.submit(lambda: None).result()
+
+                self.assertEqual(store.get(job_id)["status"], "complete")
+                self.assertEqual([call.args[1] for call in read.call_args_list], [1, 2, 3, 2])
+                result = json.loads(store.artifact(job_id, "result.json").read_bytes())
+                self.assertEqual([line["line_number"] for line in result["lines"]], [1, 20, 3])
+                self.assertEqual(store.get(job_id)["pages"][1]["version"], 2)
+            finally:
+                store.close()

@@ -1,7 +1,7 @@
 import { useState } from "react"
-import { useQuery } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { Job } from "@/api/contracts"
-import { artifactUrl, pageQuery } from "@/api/jobs"
+import { artifactUrl, pageQuery, restartPageOptions } from "@/api/jobs"
 import { Button } from "@/components/ui/button"
 import { PageDetails } from "./PageDetails"
 
@@ -15,9 +15,10 @@ const statusLabels = {
 export function PageResults({ job }: { job?: Job }) {
   const [selected, setSelected] = useState<number | null>(null)
   const pages = job?.pages ?? []
-  const pageNumber = selected && pages.some((page) => page.number === selected && page.status === "ready")
-    ? selected : null
-  const details = useQuery(pageQuery(job?.id ?? "", pageNumber))
+  const selectedPage = pages.find((page) => page.number === selected && page.status === "ready")
+  const pageNumber = selectedPage?.number ?? null
+  const details = useQuery(pageQuery(job?.id ?? "", pageNumber, selectedPage?.version))
+  const restart = useMutation(restartPageOptions(useQueryClient()))
 
   return (
     <section aria-labelledby="results-title" className="results-section min-w-0">
@@ -59,7 +60,16 @@ export function PageResults({ job }: { job?: Job }) {
             </button>
             {pageNumber === page.number && (
               <div>
-
+                {job?.status === "complete" && (
+                  <div className="px-4 pt-3">
+                    <Button size="sm" variant="outline" disabled={restart.isPending}
+                      onClick={() => restart.mutate({ id: job.id, page: page.number })}>
+                      Распознать заново
+                    </Button>
+                    {restart.isError && restart.variables.page === page.number &&
+                      <p role="alert" className="mt-2 text-sm text-destructive">{restart.error.message}</p>}
+                  </div>
+                )}
                 {details.data && <PageDetails result={details.data} />}
                 {details.isPending && <p className="page-details text-sm">Загружаем результат…</p>}
                 {details.isError && <p className="page-details text-sm text-destructive">{details.error.message}</p>}

@@ -122,6 +122,11 @@ def cancel_recognition(job_id: JobId, jobs: Jobs):
     return jobs.cancel(job_id)
 
 
+@router.post("/{job_id}/pages/{page}/restart", status_code=202)
+def restart_page(job_id: JobId, page: PageNumber, jobs: Jobs):
+    return jobs.restart_page(job_id, page)
+
+
 @router.get("/{job_id}/pages/{page}")
 def get_page(job_id: JobId, page: PageNumber, jobs: Jobs):
     path = jobs.page_result(job_id, page)

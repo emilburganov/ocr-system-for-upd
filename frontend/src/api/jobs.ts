@@ -27,9 +27,9 @@ export function jobQuery(id: string) {
   })
 }
 
-export function pageQuery(id: string, page: number | null) {
+export function pageQuery(id: string, page: number | null, version = 0) {
   return queryOptions({
-    queryKey: ["job-page", id, page],
+    queryKey: ["job-page", id, page, version],
     queryFn: ({ signal }) => requestJson(`${jobUrl(id)}/pages/${page}`, pageResultSchema, { signal }),
     enabled: Boolean(id) && page !== null,
     staleTime: Infinity,
@@ -90,6 +90,17 @@ export function cancelOptions(client: QueryClient) {
   return mutationOptions({
     mutationFn: (id: string) => requestJson(`${jobUrl(id)}/cancel`, jobSchema, { method: "POST" }),
     onSuccess: async (_job, id) => {
+      await client.invalidateQueries({ queryKey: jobQuery(id).queryKey })
+    },
+  })
+}
+
+
+export function restartPageOptions(client: QueryClient) {
+  return mutationOptions({
+    mutationFn: ({ id, page }: { id: string; page: number }) =>
+      requestJson(`${jobUrl(id)}/pages/${page}/restart`, jobSchema, { method: "POST" }),
+    onSuccess: async (_job, { id }) => {
       await client.invalidateQueries({ queryKey: jobQuery(id).queryKey })
     },
   })
