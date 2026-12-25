@@ -198,3 +198,16 @@ class TableColumnsTest(unittest.TestCase):
 
         self.assertEqual(first[cell][0], "114,75")
         self.assertEqual(checks[cell], Decimal("114.75"))
+
+    def test_header_locates_quantity_when_ocr_misreads_its_printed_graph_number(self):
+        from unittest.mock import patch
+
+        from backend.grid_recognition import _find_header
+        from backend.scan_grid import ScanGrid
+
+        image = np.zeros((20, 200, 3), dtype=np.uint8)
+        grid = ScanGrid(image, (0, 10), tuple(range(0, 181, 20)))
+        header = ["А", "1", "1а", "1б", "2", "2а", "2", "4", ""]
+        readings = {(0, index): (value, 0.99) for index, value in enumerate(header)}
+        with patch("backend.grid_recognition._read_cells", return_value=readings):
+            self.assertEqual(_find_header(grid, None), (0, 5))

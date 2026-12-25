@@ -128,14 +128,17 @@ def _find_header(grid, recognize):
     for row, unit in cells:
         if unit < 4 or unit + 3 >= len(grid.columns) - 1:
             continue
-        text = {offset: values[row, unit + offset][0].casefold().replace("a", "а")
-                for offset in (-4, -1, 0, 1, 2, 3)}
+        text = {
+            offset: values[row, unit + offset][0].casefold().replace("a", "а")
+            for offset in (-4, -3, -1, 0, 1, 2, 3)
+        }
         if text[-1] != "2":
             continue
         if text[1] == "3" and (text[0] == "2а" or text[-4] == "1"):
             return row, unit
-        if text[-4] == "1" and text[0] == "2а" and (text[2], text[3]) == ("4", "5"):
-            return row, unit
+        if (text[-4], text[0], text[2]) == ("1", "2а", "4"):
+            if text[3] == "5" or text[-3] == "1а":
+                return row, unit
     return None
 
 
