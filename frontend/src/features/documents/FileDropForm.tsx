@@ -47,7 +47,7 @@ export function FileDropForm({ onFile }: { onFile: (file: File, selection: strin
 
   return (
     <form onSubmit={(event) => event.preventDefault()}>
-      <div className="mb-3 grid gap-3 sm:grid-cols-2">
+      <div className="mb-3 grid items-start gap-3 sm:grid-cols-2">
         <label className="grid gap-1 text-sm font-medium">
           Какие страницы обработать
           <select {...form.register("mode")} className="h-10 rounded-md border bg-white px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring">
@@ -61,7 +61,6 @@ export function FileDropForm({ onFile }: { onFile: (file: File, selection: strin
             <option value="default">По умолчанию</option>
             {[1, 2, 4, 8, 16].map((count) => <option key={count} value={count}>{count}</option>)}
           </select>
-          <span className="text-xs font-normal text-muted-foreground">При перегрузке лимит снижается автоматически.</span>
         </label>
         {mode === "custom" && <label className="grid gap-1 text-sm font-medium">
           Страницы в порядке обработки
@@ -70,6 +69,10 @@ export function FileDropForm({ onFile }: { onFile: (file: File, selection: strin
           {errors.pages && <span role="alert" className="text-xs text-destructive">{errors.pages.message}</span>}
         </label>}
       </div>
+      <p className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+        <strong className="font-semibold">Внимание.</strong>{" "}
+        При перегрузке API лимит параллельных страниц снизится автоматически.
+      </p>
       <div
         className={cn("drop-zone", dragging && "drop-zone-active")}
         onDragOver={(event) => { event.preventDefault(); if (!isSubmitting) setDragging(true) }}
