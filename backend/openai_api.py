@@ -2,6 +2,7 @@
 
 import base64
 from io import BytesIO
+from threading import Lock, local
 from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -126,15 +127,16 @@ class OpenAIPageReader:
         self.endpoint = endpoint
         self._usage_records = usage_records
         self._on_wait = on_wait
-        self._last_image = None
-        self._last_image_input = None
+        self._image_cache = local()
+        self._usage_lock = Lock()
 
     def read(self, image, page, schema, *, additional_instruction="", table_start=None, ocr_hint=None):
         request = self._build_request(image, page, schema, additional_instruction, ocr_hint, table_start)
         payload = self._send(request)
 
         if payload.get("usage") is not None:
-            self._usage_records.append(payload["usage"])
+            with self._usage_lock:
+                self._usage_records.append(payload["usage"])
         return decode_extraction(payload)
 
     def _send(self, request):
@@ -162,10 +164,10 @@ class OpenAIPageReader:
 
     def _page_image_input(self, image):
         # The recheck sends the same read-only full-page image with a different crop.
-        if self._last_image is not image:
-            self._last_image_input = _image_input(image)
-            self._last_image = image
-        return self._last_image_input
+        if getattr(self._image_cache, "image", None) is not image:
+            self._image_cache.content = _image_input(image)
+            self._image_cache.image = image
+        return self._image_cache.content
 
     def _build_request(self, image, page, schema, additional_instruction, ocr_hint, table_start):
         instruction = (

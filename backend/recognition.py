@@ -1,6 +1,7 @@
 """Connect the document pipeline to the configured OCR provider."""
 
 from functools import partial
+from os import getenv
 
 from .config import OpenAISettings
 from .document import normalize_page
@@ -12,9 +13,14 @@ from .pipeline import run
 from .recovery import recheck_table_cells
 
 
-def recognize_page(document, page, schema, reader):
+def prepare_page(document, page):
+    """Keep PyMuPDF and RapidOCR on the document thread."""
     image = orient_page(render_page(document, page))
-    ocr_hint = read_text_hint(image)
+    return image, read_text_hint(image)
+
+
+def recognize_page(prepared, page, schema, reader):
+    image, ocr_hint = prepared
 
     extracted = reader.read(
         image, page, schema,
@@ -40,6 +46,14 @@ def create_document_runner(model: str, settings: OpenAISettings):
             on_wait=on_wait,
         )
 
+    try:
+        workers = int(getenv("UPD_PAGE_WORKERS", "2"))
+        if not 1 <= workers <= 4:
+            raise ValueError
+    except ValueError as error:
+        raise PrototypeError("Укажите UPD_PAGE_WORKERS от 1 до 4.") from error
+
     return partial(
-        run, open_document=open_pdf, recognize_page=recognize_page, create_reader=create_reader,
+        run, open_document=open_pdf, prepare_page=prepare_page, recognize_page=recognize_page,
+        create_reader=create_reader, workers=workers,
     )

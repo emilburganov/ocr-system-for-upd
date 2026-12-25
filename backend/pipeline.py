@@ -1,5 +1,6 @@
 """Recognize PDF pages and write the result and token usage."""
 
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 import simplejson as json
@@ -24,10 +25,49 @@ def summarize_usage(records):
     }
 
 
+def _recognize_pages(document, pages, *, prepare_page, recognize_page, on_page, workers):
+    def prepare(number):
+        if on_page:
+            on_page(number, None)
+        return prepare_page(document, number)
+
+    def recognize(prepared, number):
+        data = recognize_page(prepared, number)
+        if on_page:
+            on_page(number, data)
+        return data
+
+    if workers == 1 or len(pages) <= 1:
+        return {number: recognize(prepare(number), number) for number in pages}
+
+    results = {}
+    remaining = iter(pages)
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="upd-page") as executor:
+        pending = {}
+
+        def submit_next():
+            number = next(remaining, None)
+            if number is not None:
+                pending[executor.submit(recognize, prepare(number), number)] = number
+
+        for _ in range(workers):
+            submit_next()
+
+        while pending:
+            finished, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in finished:
+                number = pending.pop(future)
+                results[number] = future.result()
+            for _ in finished:
+                submit_next()
+
+    return results
+
+
 def run(
-    pdf, output, *, open_document, recognize_page, create_reader,
+    pdf, output, *, open_document, prepare_page, recognize_page, create_reader,
     selection=DEFAULT_SELECTION,
-    on_page=None, on_plan=None, on_wait=None, only_page=None,
+    on_page=None, on_plan=None, on_wait=None, only_page=None, workers=1,
 ):
     records = []
     previous_usage = {}
@@ -46,16 +86,16 @@ def run(
             reader = create_reader(records, on_wait=on_wait)
             schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
-            for page in selected_pages:
-                if page in extracted or (only_page is not None and page != only_page):
-                    continue
-                if on_page:
-                    on_page(page, None)
-
-                data = recognize_page(document, page, schema, reader)
-                extracted[page] = data
-                if on_page:
-                    on_page(page, data)
+            pending_pages = [
+                page for page in selected_pages
+                if page not in extracted and (only_page is None or page == only_page)
+            ]
+            extracted.update(_recognize_pages(
+                document, pending_pages,
+                prepare_page=prepare_page,
+                recognize_page=lambda prepared, page: recognize_page(prepared, page, schema, reader),
+                on_page=on_page, workers=workers,
+            ))
         if len(extracted) == len(selected_pages):
             write_json(output / "result.json", assemble_document(extracted, schema))
     except RUN_ERRORS as failure:

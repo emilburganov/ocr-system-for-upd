@@ -211,7 +211,7 @@ class JobStore:
         directory = self.root / job_id
         with self.lock:
             job = self._read(job_id)
-            job["status"] = "processing"
+            job.update(status="processing", api_wait_count=0)
             self._write(job)
         (directory / "pages").mkdir(exist_ok=True)
         try:
@@ -266,7 +266,8 @@ class JobStore:
         with self.lock:
             job = self._read(job_id)
             self._check_cancelled(job)
-            job["waiting_for_api"] = waiting
+            count = job.get("api_wait_count", 0) + (1 if waiting else -1)
+            job.update(api_wait_count=count, waiting_for_api=count > 0)
             self._write(job)
 
     def _record_page(self, job_id, number, data):
@@ -287,7 +288,9 @@ class JobStore:
                 line_count=len(data["lines"]),
                 version=page.get("version", 0) + 1,
             )
-            job["current_page"] = None
+            job["current_page"] = next(
+                (item["number"] for item in job["pages"] if item["status"] == "processing"), None,
+            )
             self._write(job)
             self._check_cancelled(job)
 
@@ -311,6 +314,7 @@ class JobStore:
                 cancel_requested=False,
                 current_page=None,
                 waiting_for_api=False,
+                api_wait_count=0,
                 result_available=complete and (directory / "result.json").is_file(),
                 report_available=(directory / "report.json").is_file(),
                 error=error["message"] if error and not cancelled else None,

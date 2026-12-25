@@ -4,6 +4,7 @@ from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event, get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
@@ -20,12 +21,14 @@ def unavailable(status):
     return HTTPError("https://example.test", status, "", {}, io.BytesIO(b"{}"))
 
 
-def document_runner(recognize_page, create_reader=lambda _records, **_kwargs: None):
+def document_runner(recognize_page, create_reader=lambda _records, **_kwargs: None, *, workers=1):
     return partial(
         run,
         open_document=lambda _path: nullcontext(SimpleNamespace(page_count=3)),
+        prepare_page=lambda document, _number: document,
         recognize_page=recognize_page,
         create_reader=create_reader,
+        workers=workers,
     )
 
 
@@ -156,3 +159,59 @@ class ResumeTest(unittest.TestCase):
                 self.assertFalse(job["result_available"])
             finally:
                 store.close()
+
+
+    def test_parallel_pages_keep_pdf_order_when_second_page_finishes_first(self):
+        second_page_saved = Event()
+        saved = []
+        prepare_threads = []
+        document_thread = get_ident()
+
+        def recognize(_prepared, page, *_args):
+            if page == 1:
+                self.assertTrue(second_page_saved.wait(timeout=2))
+            return {"lines": [{"line_number": page}]}
+
+        def record_page(page, data):
+            if data is not None:
+                saved.append(page)
+                if page == 2:
+                    second_page_saved.set()
+
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            runner = document_runner(recognize, workers=2)
+            error = runner(
+                output / "sample.pdf", output, selection="1-2", on_page=record_page,
+                prepare_page=lambda _document, _page: prepare_threads.append(get_ident()),
+            )
+            self.assertIsNone(error)
+            self.assertEqual(prepare_threads, [document_thread, document_thread])
+            self.assertEqual(saved, [2, 1])
+            result = json.loads((output / "result.json").read_bytes())
+            self.assertEqual([line["line_number"] for line in result["lines"]], [1, 2])
+
+    def test_parallel_failure_keeps_successful_in_flight_page(self):
+        second_started = Event()
+        first_failed = Event()
+        saved = []
+
+        def recognize(_prepared, page, *_args):
+            if page == 1:
+                self.assertTrue(second_started.wait(timeout=2))
+                first_failed.set()
+                raise TemporaryAPIError("HTTP 503")
+            second_started.set()
+            self.assertTrue(first_failed.wait(timeout=2))
+            return {"lines": [{"line_number": page}]}
+
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            runner = document_runner(recognize, workers=2)
+            error = runner(
+                output / "sample.pdf", output, selection="1-2",
+                on_page=lambda page, data: saved.append(page) if data is not None else None,
+            )
+            self.assertEqual(error, {"message": "HTTP 503"})
+            self.assertEqual(saved, [2])
+            self.assertFalse((output / "result.json").exists())
