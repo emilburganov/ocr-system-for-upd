@@ -1,9 +1,11 @@
 import io
 import unittest
+from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
 import simplejson as json
@@ -18,11 +20,20 @@ def unavailable(status):
     return HTTPError("https://example.test", status, "", {}, io.BytesIO(b"{}"))
 
 
+def document_runner(recognize_page, create_reader=lambda _records, **_kwargs: None):
+    return partial(
+        run,
+        open_document=lambda _path: nullcontext(SimpleNamespace(page_count=3)),
+        recognize_page=recognize_page,
+        create_reader=create_reader,
+    )
+
+
 class ResumeTest(unittest.TestCase):
     def test_api_retries_transient_statuses_with_increasing_delays(self):
         reader = OpenAIPageReader(
             model="test", key="test", endpoint="https://example.test",
-            read_ocr=None, usage_records=[], on_wait=(waiting := []).append,
+            usage_records=[], on_wait=(waiting := []).append,
         )
         with (
             patch("backend.openai_api.urlopen", side_effect=[
@@ -45,14 +56,11 @@ class ResumeTest(unittest.TestCase):
         def runner(records, **_kwargs):
             records.append({"input_tokens": 10})
 
-        with (
-            TemporaryDirectory() as directory,
-            patch("backend.pipeline.pdf_page_count", return_value=3),
-            patch("backend.pipeline._read_page", side_effect=read_page) as read,
-        ):
+        read = Mock(side_effect=read_page)
+        with TemporaryDirectory() as directory:
             job_id = "a" * 32
             pdf = b"%PDF-"
-            store = JobStore(directory, partial(run, create_reader=runner))
+            store = JobStore(directory, document_runner(read, runner))
             self.addCleanup(store.close)
             store.create(job_id, "test.pdf", len(pdf), "all")
             store.append(job_id, 0, pdf)
@@ -78,15 +86,11 @@ class ResumeTest(unittest.TestCase):
             store.cancel(job_id)
             return {"lines": [{"line_number": page}]}
 
-        with (
-            TemporaryDirectory() as directory,
-            patch("backend.pipeline.pdf_page_count", return_value=3),
-            patch("backend.pipeline._read_page", side_effect=read_page) as read,
-        ):
+        read = Mock(side_effect=read_page)
+        with TemporaryDirectory() as directory:
             job_id = "b" * 32
             pdf = b"%PDF-"
-            with_store = partial(run, create_reader=lambda _records, **_kwargs: None)
-            store = JobStore(directory, with_store)
+            store = JobStore(directory, document_runner(read))
             try:
                 store.create(job_id, "test.pdf", len(pdf), "all")
                 store.append(job_id, 0, pdf)
@@ -104,15 +108,12 @@ class ResumeTest(unittest.TestCase):
                 store.close()
 
     def test_restart_replaces_only_the_requested_page_and_rebuilds_result(self):
-        with (
-            TemporaryDirectory() as directory,
-            patch("backend.pipeline.pdf_page_count", return_value=3),
-            patch("backend.pipeline._read_page") as read,
-        ):
+        read = Mock()
+        with TemporaryDirectory() as directory:
             read.side_effect = [
                 {"lines": [{"line_number": number}]} for number in (1, 2, 3, 20)
             ]
-            store = JobStore(directory, partial(run, create_reader=lambda *_args, **_kw: None))
+            store = JobStore(directory, document_runner(read))
             try:
                 job_id = "c" * 32
                 pdf = b"%PDF-"
@@ -138,14 +139,11 @@ class ResumeTest(unittest.TestCase):
                 raise TemporaryAPIError("HTTP 503")
             return {"lines": [{"line_number": page}]}
 
-        with (
-            TemporaryDirectory() as directory,
-            patch("backend.pipeline.pdf_page_count", return_value=3),
-            patch("backend.pipeline._read_page", side_effect=read_page) as read,
-        ):
+        read = Mock(side_effect=read_page)
+        with TemporaryDirectory() as directory:
             job_id = "d" * 32
             pdf = b"%PDF-"
-            store = JobStore(directory, partial(run, create_reader=lambda *_args, **_kw: None))
+            store = JobStore(directory, document_runner(read))
             try:
                 store.create(job_id, "test.pdf", len(pdf), "all")
                 store.append(job_id, 0, pdf)

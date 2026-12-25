@@ -1,6 +1,5 @@
 """Recheck quantities and ambiguous position numbers against the scan."""
 
-import subprocess
 from collections import Counter
 from decimal import Decimal
 
@@ -60,7 +59,7 @@ def recheck_table_cells(page, image, schema, data, *, reader, ocr_hint=None):
         verified = normalize_and_validate(candidate, check_schema)["lines"]
     except (RecognitionCancelled, TemporaryAPIError):
         raise
-    except (PrototypeError, OSError, subprocess.TimeoutExpired, ValueError):
+    except (PrototypeError, OSError, ValueError):
         pass
 
     if check_number and len(verified) == 1:

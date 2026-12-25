@@ -120,17 +120,17 @@ def responses_url(base_url):
 class OpenAIPageReader:
     """Read page images and collect token usage for the document run."""
 
-    def __init__(self, *, model, key, endpoint, read_ocr, usage_records, on_wait=None):
+    def __init__(self, *, model, key, endpoint, usage_records, on_wait=None):
         self.model = model
         self._key = key
         self.endpoint = endpoint
-        self._read_ocr = read_ocr
         self._usage_records = usage_records
         self._on_wait = on_wait
+        self._last_image = None
+        self._last_image_input = None
 
     def read(self, image, page, schema, *, additional_instruction="", table_start=None, ocr_hint=None):
-        hint = self._read_ocr(image) if ocr_hint is None else ocr_hint
-        request = self._build_request(image, page, schema, additional_instruction, hint, table_start)
+        request = self._build_request(image, page, schema, additional_instruction, ocr_hint, table_start)
         payload = self._send(request)
 
         if payload.get("usage") is not None:
@@ -160,6 +160,13 @@ class OpenAIPageReader:
                 if self._on_wait:
                     self._on_wait(False)
 
+    def _page_image_input(self, image):
+        # The recheck sends the same read-only full-page image with a different crop.
+        if self._last_image is not image:
+            self._last_image_input = _image_input(image)
+            self._last_image = image
+        return self._last_image_input
+
     def _build_request(self, image, page, schema, additional_instruction, ocr_hint, table_start):
         instruction = (
             f"Извлеки данные со страницы {page}. {additional_instruction}".strip()
@@ -167,7 +174,7 @@ class OpenAIPageReader:
         instructions = INSTRUCTIONS
         content = [
             {"type": "input_text", "text": instruction},
-            _image_input(image),
+            self._page_image_input(image),
         ]
         if table_start is not None:
             content.extend([

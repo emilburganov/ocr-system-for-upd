@@ -7,7 +7,8 @@ import fitz
 import numpy as np
 
 from backend.ocr import orient_page
-from backend.pdf import render_page
+from backend.openai_api import OpenAIPageReader
+from backend.pdf import open_pdf, render_page
 
 
 class PdfOcrTest(unittest.TestCase):
@@ -17,7 +18,8 @@ class PdfOcrTest(unittest.TestCase):
             with fitz.open() as document:
                 document.new_page(width=72, height=144)
                 document.save(pdf)
-            self.assertEqual(render_page(pdf, 1).shape, (600, 300, 3))
+            with open_pdf(pdf) as document:
+                self.assertEqual(render_page(document, 1).shape, (600, 300, 3))
             self.assertEqual(list(pdf.parent.iterdir()), [pdf])
 
     def test_classifier_selects_direction_of_quarter_turn(self):
@@ -29,3 +31,13 @@ class PdfOcrTest(unittest.TestCase):
         engine.text_cls.return_value = ([], [("180", 0.99)] * 3, 0)
         with patch("backend.ocr._engine", return_value=engine):
             np.testing.assert_array_equal(orient_page(image), np.rot90(image, 3))
+
+    def test_api_recheck_reuses_encoding_only_for_the_same_page_image(self):
+        reader = OpenAIPageReader(
+            model="test", key="test", endpoint="https://example.test", usage_records=[],
+        )
+        image = np.zeros((8, 8, 3), dtype=np.uint8)
+        next_image = np.full((8, 8, 3), 255, dtype=np.uint8)
+        first = reader._page_image_input(image)
+        self.assertIs(reader._page_image_input(image), first)
+        self.assertNotEqual(reader._page_image_input(next_image), first)

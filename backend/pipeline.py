@@ -1,20 +1,16 @@
 """Recognize PDF pages and write the result and token usage."""
 
-import subprocess
 from pathlib import Path
 
 import simplejson as json
 
-from .document import assemble_document, normalize_page
+from .document import assemble_document
 from .errors import PrototypeError
 from .page_selection import DEFAULT_SELECTION, resolve_pages
-from .ocr import orient_page, read_text_hint
-from .pdf import pdf_page_count, render_page, render_table_start
-from .recovery import recheck_table_cells
 from .storage import write_json
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "docs" / "result.schema.json"
-RUN_ERRORS = (PrototypeError, OSError, subprocess.TimeoutExpired, ValueError)
+RUN_ERRORS = (PrototypeError, OSError, ValueError)
 
 
 def summarize_usage(records):
@@ -28,46 +24,38 @@ def summarize_usage(records):
     }
 
 
-def _read_page(pdf, page, schema, reader):
-    image = orient_page(render_page(pdf, page))
-    hint = read_text_hint(image)
-    extracted = reader.read(
-        image, page, schema, table_start=render_table_start(image), ocr_hint=hint or "",
-    )
-    data = normalize_page(extracted, schema)
-    recheck_table_cells(
-        page, image, schema, data, reader=reader, ocr_hint=hint or "",
-    )
-    return data
-
-
 def run(
-    pdf, output, *, create_reader, selection=DEFAULT_SELECTION,
+    pdf, output, *, open_document, recognize_page, create_reader,
+    selection=DEFAULT_SELECTION,
     on_page=None, on_plan=None, on_wait=None, only_page=None,
 ):
     records = []
     previous_usage = {}
     report_path = output / "report.json"
     error = None
-    page = None
     try:
         if report_path.is_file():
             previous_usage = json.loads(report_path.read_bytes())["api_usage"]
-        page_count = pdf_page_count(pdf)
-        selected_pages = resolve_pages(selection, page_count)
-        extracted = (on_plan(selected_pages, page_count) or {}) if on_plan else {}
-        reader = create_reader(records, on_wait=on_wait)
-        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-        for page in selected_pages:
-            if page in extracted or (only_page is not None and page != only_page):
-                continue
-            if on_page:
-                on_page(page, None)
-            data = _read_page(pdf, page, schema, reader)
-            extracted[page] = data
-            if on_page:
-                on_page(page, data)
-        page = None
+        with open_document(pdf) as document:
+            page_count = document.page_count
+            selected_pages = resolve_pages(selection, page_count)
+            extracted = {}
+            if on_plan:
+                extracted = on_plan(selected_pages, page_count)
+
+            reader = create_reader(records, on_wait=on_wait)
+            schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+            for page in selected_pages:
+                if page in extracted or (only_page is not None and page != only_page):
+                    continue
+                if on_page:
+                    on_page(page, None)
+
+                data = recognize_page(document, page, schema, reader)
+                extracted[page] = data
+                if on_page:
+                    on_page(page, data)
         if len(extracted) == len(selected_pages):
             write_json(output / "result.json", assemble_document(extracted, schema))
     except RUN_ERRORS as failure:
@@ -76,7 +64,7 @@ def run(
             if isinstance(failure, json.JSONDecodeError)
             else str(failure)
         )
-        error = {"page": page, "message": message}
+        error = {"message": message}
 
     usage = summarize_usage(records)
     for key in usage:
