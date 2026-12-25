@@ -175,3 +175,26 @@ class TableColumnsTest(unittest.TestCase):
         self.assertIsNone(data["lines"][0]["sum_price_with_vat"])
         self.assertEqual(data["review_fields"][0]["field"], "sum_price_with_vat")
         reader.read.assert_not_called()
+
+    def test_recovers_decimal_separator_from_two_rereadings(self):
+        from unittest.mock import patch
+
+        from backend.grid_recognition import _reread_money_cells
+
+        cell = (0, 0)
+        first = {(0, 0): ("11475", 0.99)}
+        checks = {(0, 0): Decimal("11475")}
+        primary, secondary = Mock(), Mock()
+
+        def read(_grid, cells, recognize, **_kwargs):
+            text = "114,75" if recognize is primary else "114.75"
+            return {key: (text, 0.99) for key in cells}
+
+        with (
+            patch("backend.grid_recognition._second_number_recognizer", return_value=secondary),
+            patch("backend.grid_recognition._read_cells", side_effect=read),
+        ):
+            _reread_money_cells(None, [cell], first, checks, primary)
+
+        self.assertEqual(first[cell][0], "114,75")
+        self.assertEqual(checks[cell], Decimal("114.75"))

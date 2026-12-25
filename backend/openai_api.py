@@ -12,6 +12,7 @@ import simplejson as json
 from PIL import Image
 
 from .concurrency import PageConcurrency
+from .document import DECIMAL_FIELDS
 from .errors import PrototypeError, TemporaryAPIError
 
 MODEL = "gpt-4.1-mini"
@@ -39,8 +40,11 @@ sum_price_with_vat переписывай только из графы 9 «Ст�
 Если значение графы 9 отсутствует или неразборчиво, верни null.
 Количество перепиши строкой как в ячейке. Запятая может отделять дробную
 часть, а пробелы — группы тысяч. Сохраняй все читаемые цифры после разделителя
-и не дописывай отсутствующие цифры. Денежные значения передавай числами
-с точкой без пробелов. Код ОКЕИ и номера документов передавай строками
+и не дописывай отсутствующие цифры. Денежные значения перепиши строкой,
+сохраняя напечатанный разделитель: «303,40» или «303.40». В денежном числе
+одна запятая или точка отделяет дробную часть. Тысячи могут разделяться
+пробелами. Если десятичный разделитель неразборчив, верни null.
+Код ОКЕИ и номера документов передавай строками
 с сохранением ведущих нулей.
 Ставку НДС в реквизитах и в строках верни числом в процентных пунктах без знака
 процента. Для «Без НДС» верни null, для «0%» — 0. «Без акциза» сохраняй текстом.
@@ -100,7 +104,7 @@ def api_schema(schema, definitions):
     }
     if "properties" in schema:
         result["properties"] = {
-            key: {"type": ["string", "null"]} if key == "quantity" else api_schema(value, definitions)
+            key: {"type": ["string", "null"]} if key in DECIMAL_FIELDS else api_schema(value, definitions)
             for key, value in schema["properties"].items()
         }
     if "items" in schema:

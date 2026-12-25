@@ -17,7 +17,7 @@ from rapidocr_onnxruntime.utils.parse_parameters import update_model_path
 
 from .document import parse_quantity
 from .ocr import _engine
-from .scan_grid import _groups, detect_scan_grid
+from .scan_grid import _groups, detect_scan_grids
 
 # Offsets in relation to printed column 2а on the standard UPD grid.
 FIELDS = {
@@ -86,8 +86,21 @@ def _text_lines(cell):
     return crops
 
 
-def _read_cells(grid, cells, recognize, *, padding=0, horizontal_scale=1):
+def _tight_money_crop(crop):
+    dark = crop[:, :, 1] < 165
+    columns = np.flatnonzero(dark.sum(axis=0) >= 2)
+    groups = _groups(columns, gap=crop.shape[0])
+    if len(groups) > 1 and sum(len(group) for group in groups[:-1]) <= 3:
+        left, right = groups[-1][0], groups[-1][-1] + 1
+        rows = np.flatnonzero(dark[:, left:right].any(axis=1))
+        crop = crop[max(0, rows[0] - 1):rows[-1] + 2, max(0, left - 1):right + 1]
+    return crop
+
+
+def _read_cells(grid, cells, recognize, *, padding=0, horizontal_scale=1, tight=False):
     batches = [_text_lines(grid.cell(row, column)) for row, column in cells]
+    if tight:
+        batches = [[_tight_money_crop(crop) for crop in batch] for batch in batches]
     if horizontal_scale != 1:
         batches = [[cv.resize(crop, None, fx=horizontal_scale, fy=1, interpolation=cv.INTER_CUBIC)
                     for crop in batch] for batch in batches]
@@ -147,19 +160,25 @@ def _check_numeric_cells(grid, cells, primary):
     return checks
 
 
-def _reread_gross_cells(grid, cells, primary, checks, recognize):
+def _reread_money_cells(grid, cells, primary, checks, recognize):
     second_recognizer = _second_number_recognizer()
     if second_recognizer is None:
         return
 
-    # Widen only disputed cell crops to distinguish a faint decimal separator.
+    # Widen disputed crops, including OCR readings with no visible separator.
+    # A new decimal value must be read by both models from the cell itself.
     for scale in (1.15, 1.25):
-        disputed = [cell for cell in cells if checks.get(cell) != _parse_reading(primary[cell])]
+        disputed = [
+            cell for cell in cells
+            if checks.get(cell) != _parse_reading(primary[cell])
+            or re.fullmatch(r"[0-9 ]+", primary[cell][0].strip())
+        ]
         second = _read_cells(grid, disputed, second_recognizer, horizontal_scale=scale)
         retry = []
         for cell, reading in second.items():
             value = _parse_reading(reading)
-            if value is not None and value == _parse_reading(primary[cell]):
+            original = _parse_reading(primary[cell])
+            if value is not None and value == original:
                 checks[cell] = value
             elif value is not None:
                 retry.append(cell)
@@ -169,6 +188,24 @@ def _reread_gross_cells(grid, cells, primary, checks, recognize):
             if value is not None and value == _parse_reading(second[cell]):
                 primary[cell] = reading
                 checks[cell] = value
+
+    without_separator = [
+        cell for cell in cells if re.fullmatch(r"[0-9 ]+", primary[cell][0].strip())
+    ]
+    if not without_separator:
+        return
+
+    options = {"tight": True, "horizontal_scale": 2, "padding": 4}
+    alternate = _read_cells(grid, without_separator, recognize, **options)
+    secondary = _read_cells(grid, without_separator, second_recognizer, **options)
+    for cell, reading in alternate.items():
+        value = _parse_reading(reading)
+        if (
+            value is not None and value == _parse_reading(secondary[cell])
+            and all(re.search(r"[.,]", text) for text in (reading[0], secondary[cell][0]))
+        ):
+            primary[cell] = reading
+            checks[cell] = value
 
 
 def _find_payment_row(grid, rows, unit):
@@ -208,10 +245,30 @@ def read_scan_table(image, recognize=None):
     if longest_side > 2400:
         scale = 2400 / longest_side
         image = cv.resize(image, None, fx=scale, fy=scale, interpolation=cv.INTER_AREA)
-    grid = detect_scan_grid(image)
-    if grid is None:
+    grids = detect_scan_grids(image)
+    if not grids:
         return ScanTable()
     recognize = recognize or _number_recognizer()
+    tables = [_read_table(grid, recognize) for grid in grids]
+
+    def row_score(table):
+        numbers = [item.values["line_number"] for item in table.items]
+        return sum(b == a + 1 for a, b in zip(numbers, numbers[1:])), len(numbers)
+
+    def totals_score(table):
+        if table.totals is None:
+            return 0
+        return sum(
+            value is not None and table.totals.checks.get(name) == value
+            for name, value in table.totals.values.items()
+        )
+
+    rows = max(tables, key=row_score).items
+    totals = max(tables, key=totals_score).totals
+    return ScanTable(rows, totals)
+
+
+def _read_table(grid, recognize):
     header = _find_header(grid, recognize)
     if header is None:
         return ScanTable()
@@ -224,9 +281,11 @@ def read_scan_table(image, recognize=None):
     values = _read_cells(grid, cells, recognize)
     numeric_cells = [(row, columns[name]) for row in rows for name in AMOUNTS if name in columns]
     checks = _check_numeric_cells(grid, numeric_cells, values)
-    if "sum_price_with_vat" in columns:
-        gross_cells = [(row, columns["sum_price_with_vat"]) for row in rows]
-        _reread_gross_cells(grid, gross_cells, values, checks, recognize)
+    money_cells = [
+        (row, columns[name]) for row in rows
+        for name in ("price", "sum_price", "sum_price_with_vat") if name in columns
+    ]
+    _reread_money_cells(grid, money_cells, values, checks, recognize)
     found = []
     unnumbered = []
     for row in rows:

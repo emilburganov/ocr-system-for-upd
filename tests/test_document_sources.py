@@ -107,3 +107,13 @@ class DocumentSourcesTest(unittest.TestCase):
         self.assertEqual(normalize_page(page, schema)["invoice"]["consignee"], {
             "name": "ООО Пример", "address": None, "inn": None, "kpp": None,
         })
+
+    def test_money_preserves_single_decimal_separator_in_ocr_text(self):
+        schema = json.loads(SCHEMA_PATH.read_bytes())
+        page = normalize_page({"invoice": {"total_amount": "5 215 237,95"}, "lines": [
+            {"price": "303.40", "sum_price_with_vat": "303,40", "sum_price": "1.2.3"},
+        ]}, schema)
+        self.assertEqual(str(page["invoice"]["total_amount"]), "5215237.95")
+        self.assertEqual(str(page["lines"][0]["price"]), "303.40")
+        self.assertEqual(str(page["lines"][0]["sum_price_with_vat"]), "303.40")
+        self.assertIsNone(page["lines"][0]["sum_price"])

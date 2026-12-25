@@ -8,6 +8,12 @@ from jsonschema import Draft7Validator, FormatChecker, ValidationError
 
 from .errors import PrototypeError
 
+DECIMAL_FIELDS = {
+    "quantity", "price", "sum_price", "sum_price_with_vat", "vat_amount",
+    "total_amount_without_vat", "total_vat_amount", "total_amount",
+}
+
+
 RUSSIAN_MONTHS = (
     "января", "февраля", "марта", "апреля", "мая", "июня",
     "июля", "августа", "сентября", "октября", "ноября", "декабря",
@@ -190,7 +196,7 @@ def normalize_unreadable(value, validator):
             **{
                 key: normalize_unreadable(
                     parse_quantity(fields[key])
-                    if key == "quantity" and isinstance(fields.get(key), str)
+                    if key in DECIMAL_FIELDS and isinstance(fields.get(key), str)
                     else fields.get(key),
                     validator.evolve(schema=child),
                 )

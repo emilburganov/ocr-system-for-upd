@@ -47,7 +47,7 @@ def _deskew(image, gray):
     return aligned, cv.cvtColor(aligned, cv.COLOR_RGB2GRAY)
 
 
-def detect_scan_grid(image):
+def detect_scan_grids(image):
     gray = cv.cvtColor(image, cv.COLOR_RGB2GRAY)
     image, gray = _deskew(image, gray)
     height, width = gray.shape
@@ -57,7 +57,23 @@ def detect_scan_grid(image):
         ink, cv.MORPH_OPEN, cv.getStructuringElement(cv.MORPH_RECT, (max(40, width // 37), 1)),
     )
     strength = np.count_nonzero(horizontal, axis=1)
-    groups = _groups(np.flatnonzero(strength >= width * 0.50))
+    # A photocopied rule can drift a few pixels over the width of the page.
+    # Measure support in a narrow band while keeping the original peak as its center.
+    nearby = cv.dilate(horizontal, cv.getStructuringElement(cv.MORPH_RECT, (1, 5)))
+    band_strength = np.count_nonzero(nearby, axis=1)
+    candidates = []
+    for support in (strength, band_strength):
+        grid = _build_grid(image, ink, horizontal, strength, support)
+        if grid is not None and not any(
+            old.rows == grid.rows and old.columns == grid.columns for old in candidates
+        ):
+            candidates.append(grid)
+    return candidates
+
+
+def _build_grid(image, ink, horizontal, strength, support):
+    height, width = ink.shape
+    groups = _groups(np.flatnonzero(support >= width * 0.50))
     row_edges = np.array([group[np.argmax(strength[group])] for group in groups], dtype=int)
     runs = _groups(row_edges, gap=max(25, int(height * 0.145)))
     if not runs:
