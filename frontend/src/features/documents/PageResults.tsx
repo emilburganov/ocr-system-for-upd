@@ -41,35 +41,37 @@ export function PageResults({ job }: { job?: Job }) {
         </p>}
         {pages.map((page) => (
           <div key={page.number} className="result-entry">
-            <button type="button" className="result-row" disabled={page.status !== "ready"}
-              aria-expanded={page.status === "ready" ? pageNumber === page.number : undefined}
-              onClick={() => setSelected(pageNumber === page.number ? null : page.number)}>
-              <span className="page-index font-numeric">{String(page.number).padStart(2, "0")}</span>
-              <span className="min-w-0 flex-1">
-                <span className="block font-medium">Страница {page.number}</span>
-                {page.line_count !== undefined && <span className="block text-xs text-muted-foreground">
-                  Позиций найдено: {page.line_count}
+            <div className="flex flex-wrap items-center gap-x-2">
+              <button type="button" className="result-row min-w-[min(100%,16rem)] flex-1" disabled={page.status !== "ready"}
+                aria-expanded={page.status === "ready" ? pageNumber === page.number : undefined}
+                onClick={() => setSelected(pageNumber === page.number ? null : page.number)}>
+                <span className="page-index font-numeric">{String(page.number).padStart(2, "0")}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">Страница {page.number}</span>
+                  {page.line_count !== undefined && <span className="block text-xs text-muted-foreground">
+                    Позиций найдено: {page.line_count}
+                  </span>}
+                </span>
+                <span className={`page-state page-state-${page.status}`}>
+                  <span aria-hidden="true" />{statusLabels[page.status]}
+                </span>
+                {page.status === "ready" && <span className="row-expander" aria-hidden="true">
+                  {pageNumber === page.number ? "−" : "+"}
                 </span>}
-              </span>
-              <span className={`page-state page-state-${page.status}`}>
-                <span aria-hidden="true" />{statusLabels[page.status]}
-              </span>
-              {page.status === "ready" && <span className="row-expander" aria-hidden="true">
-                {pageNumber === page.number ? "−" : "+"}
-              </span>}
-            </button>
+              </button>
+              {job && page.status === "ready" && (
+                <Button size="sm" variant="outline" className="m-2"
+                  disabled={job.status !== "complete" || restart.isPending}
+                  title={job.status === "complete" ? undefined : "Доступно после обработки документа"}
+                  onClick={() => restart.mutate({ id: job.id, page: page.number })}>
+                  Распознать заново
+                </Button>
+              )}
+            </div>
+            {restart.isError && restart.variables.page === page.number &&
+              <p role="alert" className="px-4 pb-2 text-sm text-destructive">{restart.error.message}</p>}
             {pageNumber === page.number && (
               <div>
-                {job?.status === "complete" && (
-                  <div className="px-4 pt-3">
-                    <Button size="sm" variant="outline" disabled={restart.isPending}
-                      onClick={() => restart.mutate({ id: job.id, page: page.number })}>
-                      Распознать заново
-                    </Button>
-                    {restart.isError && restart.variables.page === page.number &&
-                      <p role="alert" className="mt-2 text-sm text-destructive">{restart.error.message}</p>}
-                  </div>
-                )}
                 {details.data && <PageDetails result={details.data} />}
                 {details.isPending && <p className="page-details text-sm">Загружаем результат…</p>}
                 {details.isError && <p className="page-details text-sm text-destructive">{details.error.message}</p>}
